@@ -733,6 +733,8 @@ def process_patient_bulk_upload(file_obj, nutritionist_user):
                     patient=user,
                     defaults={"nutritionist": nutritionist_user}
                 )
+                from subscriptions.services import assign_free_plan_if_none
+                assign_free_plan_if_none(user)
 
                 created_patients.append({
                     "id": user.id,

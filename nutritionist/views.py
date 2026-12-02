@@ -180,8 +180,8 @@ class NutritionistCreatePatientView(generics.GenericAPIView):
                     patient=user,
                     defaults={'nutritionist': request.user}
                 )
-                # ❌ Free plan assign nahi karo
-                # Patient login karke khud plan kharide
+                from subscriptions.services import assign_free_plan_if_none
+                assign_free_plan_if_none(user)
 
                 user_data = UserSerializer1(user).data
                 return Response(
@@ -399,9 +399,21 @@ class PatientProfileDetailView(APIView):
         if latest_lab_report:
             lab_report_data = LabReportSerializer(latest_lab_report).data
 
+        diet_allowed = True
+        diet_block_reason = None
+        try:
+            check_patient_ai_diet_access(user_profile.user)
+        except Exception as exc:
+            diet_allowed = False
+            diet_block_reason = getattr(exc, 'detail', None) or str(exc)
+
         return Response({
             'profile': profile_serializer.data,
-            'latest_lab_report': lab_report_data
+            'latest_lab_report': lab_report_data,
+            'diet_access': {
+                'allowed': diet_allowed,
+                'reason': str(diet_block_reason) if diet_block_reason else None,
+            }
         }, status=status.HTTP_200_OK)
 
     def put(self, request, patient_id):
@@ -1053,7 +1065,8 @@ class GeneratePlanForPatientView(APIView):
         try:
             check_patient_ai_diet_access(patient)
         except Exception as e:
-            return Response({"error": str(e)}, status=403)
+            msg = str(getattr(e, "detail", None) or e)
+            return Response({"error": msg, "detail": msg}, status=403)
 
         if DietRecommendation.objects.filter(user=patient, status__in=["pending", "generating"]).exists():
             return Response({"error": "Plan already generating or pending."}, status=409)
