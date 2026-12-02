@@ -217,6 +217,12 @@ class CreateOrderView(APIView):
         except Plan.DoesNotExist:
             return Response({"error": "Invalid or inactive plan"}, status=status.HTTP_404_NOT_FOUND)
 
+        if plan.price <= 0:
+            return Response(
+                {"error": "Free plans do not require payment. Use activate-free-plan endpoint."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         amount_in_paise = int(plan.price * 100)
         client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
 
@@ -240,6 +246,63 @@ class CreateOrderView(APIView):
             "currency": "INR",
             "key": settings.RAZORPAY_KEY_ID,
             "plan": {"id": plan.id, "name": plan.name, "price": plan.price}
+        }, status=status.HTTP_201_CREATED)
+
+
+class ActivateFreePlanView(APIView):
+    """Authenticated users activating a zero-price (free) plan with full billing history."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        import uuid
+        from django.db import transaction
+        from .services import activate_plan_for_user
+
+        plan_id = request.data.get("plan_id")
+        if not plan_id:
+            return Response({"error": "plan_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            plan = Plan.objects.get(id=plan_id, is_active=True)
+        except Plan.DoesNotExist:
+            return Response({"error": "Invalid or inactive plan"}, status=status.HTTP_404_NOT_FOUND)
+
+        if plan.price > 0:
+            return Response(
+                {"error": "This plan requires payment. Use create-order endpoint."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            sub = activate_plan_for_user(user=request.user, plan=plan)
+            payment = Payment.objects.create(
+                user=request.user,
+                plan=plan,
+                amount=0,
+                payment_type="subscription",
+                razorpay_order_id=f"free_order_{request.user.id}_{uuid.uuid4().hex[:12]}",
+                razorpay_payment_id=f"free_pay_{uuid.uuid4().hex[:12]}",
+                status="success",
+            )
+
+        return Response({
+            "message": f"{plan.name} activated successfully!",
+            "plan": PlanSerializer(plan).data,
+            "subscription": {
+                "start_date": sub.start_date,
+                "end_date": sub.end_date,
+                "remaining_days": plan.duration_days,
+                "remaining_inhouse": sub.remaining_inhouse,
+                "remaining_expert": sub.remaining_expert,
+                "is_active": sub.is_active,
+            },
+            "payment": {
+                "id": payment.id,
+                "amount": payment.amount,
+                "status": payment.status,
+                "order_id": payment.razorpay_order_id,
+                "payment_id": payment.razorpay_payment_id,
+            },
         }, status=status.HTTP_201_CREATED)
 
 
@@ -321,6 +384,63 @@ class UserRegistrationOrderView(APIView):
             "plan": {"id": plan.id, "name": plan.name, "price": plan.price}
         }, status=status.HTTP_201_CREATED)
 
+
+class ActivateFreePlanView(APIView):
+    """Authenticated users activating a zero-price (free) plan with full billing history."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        import uuid
+        from django.db import transaction
+        from .services import activate_plan_for_user
+
+        plan_id = request.data.get("plan_id")
+        if not plan_id:
+            return Response({"error": "plan_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            plan = Plan.objects.get(id=plan_id, is_active=True)
+        except Plan.DoesNotExist:
+            return Response({"error": "Invalid or inactive plan"}, status=status.HTTP_404_NOT_FOUND)
+
+        if plan.price > 0:
+            return Response(
+                {"error": "This plan requires payment. Use create-order endpoint."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            sub = activate_plan_for_user(user=request.user, plan=plan)
+            payment = Payment.objects.create(
+                user=request.user,
+                plan=plan,
+                amount=0,
+                payment_type="subscription",
+                razorpay_order_id=f"free_order_{request.user.id}_{uuid.uuid4().hex[:12]}",
+                razorpay_payment_id=f"free_pay_{uuid.uuid4().hex[:12]}",
+                status="success",
+            )
+
+        return Response({
+            "message": f"{plan.name} activated successfully!",
+            "plan": PlanSerializer(plan).data,
+            "subscription": {
+                "start_date": sub.start_date,
+                "end_date": sub.end_date,
+                "remaining_days": plan.duration_days,
+                "remaining_inhouse": sub.remaining_inhouse,
+                "remaining_expert": sub.remaining_expert,
+                "is_active": sub.is_active,
+            },
+            "payment": {
+                "id": payment.id,
+                "amount": payment.amount,
+                "status": payment.status,
+                "order_id": payment.razorpay_order_id,
+                "payment_id": payment.razorpay_payment_id,
+            },
+        }, status=status.HTTP_201_CREATED)
+
 class NutritionistRegistrationOrderView(APIView):
     """
     Public endpoint — creates a Razorpay order for a nutritionist
@@ -385,6 +505,63 @@ class NutritionistRegistrationOrderView(APIView):
             "currency": "INR",
             "key": settings.RAZORPAY_KEY_ID,
             "plan": {"id": plan.id, "name": plan.name, "price": plan.price}
+        }, status=status.HTTP_201_CREATED)
+
+
+class ActivateFreePlanView(APIView):
+    """Authenticated users activating a zero-price (free) plan with full billing history."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        import uuid
+        from django.db import transaction
+        from .services import activate_plan_for_user
+
+        plan_id = request.data.get("plan_id")
+        if not plan_id:
+            return Response({"error": "plan_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            plan = Plan.objects.get(id=plan_id, is_active=True)
+        except Plan.DoesNotExist:
+            return Response({"error": "Invalid or inactive plan"}, status=status.HTTP_404_NOT_FOUND)
+
+        if plan.price > 0:
+            return Response(
+                {"error": "This plan requires payment. Use create-order endpoint."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            sub = activate_plan_for_user(user=request.user, plan=plan)
+            payment = Payment.objects.create(
+                user=request.user,
+                plan=plan,
+                amount=0,
+                payment_type="subscription",
+                razorpay_order_id=f"free_order_{request.user.id}_{uuid.uuid4().hex[:12]}",
+                razorpay_payment_id=f"free_pay_{uuid.uuid4().hex[:12]}",
+                status="success",
+            )
+
+        return Response({
+            "message": f"{plan.name} activated successfully!",
+            "plan": PlanSerializer(plan).data,
+            "subscription": {
+                "start_date": sub.start_date,
+                "end_date": sub.end_date,
+                "remaining_days": plan.duration_days,
+                "remaining_inhouse": sub.remaining_inhouse,
+                "remaining_expert": sub.remaining_expert,
+                "is_active": sub.is_active,
+            },
+            "payment": {
+                "id": payment.id,
+                "amount": payment.amount,
+                "status": payment.status,
+                "order_id": payment.razorpay_order_id,
+                "payment_id": payment.razorpay_payment_id,
+            },
         }, status=status.HTTP_201_CREATED)
 
 # class VerifyPaymentView(APIView):
