@@ -355,7 +355,7 @@ class IntegrationCheckSubscriptionView(APIView):
                     }
                 }, status=status.HTTP_200_OK)
 
-        if not subscription or subscription.plan.price == 0:
+        if not subscription:
             return Response({
                 "has_active_plan": False,
                 "plan": None

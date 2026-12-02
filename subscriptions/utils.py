@@ -71,43 +71,39 @@ def get_active_subscription(user):
 
 
 def require_plan_feature(user, feature_flag):
-    # 1. Try local TrackIntake active subscription
+    # 1. Try local TrackIntake active subscription (paid or free)
     subscription = get_active_subscription(user)
 
-    # 2. Check PathyaTech active paid plan if no local active plan or if local is free
+    if subscription:
+        has_feature = getattr(subscription.plan, feature_flag, False)
+        if not has_feature and getattr(subscription.plan, "plan_type", None) == "nutritionist":
+            has_feature = getattr(subscription.plan, f"nutri_{feature_flag}", False)
+
+        if has_feature:
+            return subscription
+
+    # 2. Fallback to PathyaTech active plan if no local plan or local free plan lacks feature
     if not subscription or subscription.plan.price == 0:
         pt_status = check_pathyatech_subscription(user.email)
         if pt_status.get("has_active_plan"):
             plan_features = pt_status.get("plan", {}).get("features", {})
             if plan_features.get(feature_flag, False):
                 return None  # Allowed, caller does not use return value
-            else:
-                raise PermissionDenied(
-                    f"This feature is not included in your PathyaTech plan."
-                )
+            raise PermissionDenied(
+                "This feature is not included in your PathyaTech plan."
+            )
 
-    # 3. Standard local checks if not handled by PathyaTech
+    # 3. No active local subscription
     if not subscription:
         has_expired = user.subscriptions.filter(end_date__lt=now().date()).exists()
         if has_expired:
             raise PermissionDenied("Your subscription has expired. Please renew your plan.")
-        raise PermissionDenied("Please upgrade to a paid plan.")
+        raise PermissionDenied("No active subscription found. Please activate a plan.")
 
-    # 🚫 Block FREE plan
-    if subscription.plan.price == 0:
-        raise PermissionDenied("Please upgrade to a paid plan.")
-
-    # 🚫 Feature not included in plan
-    has_feature = getattr(subscription.plan, feature_flag, False)
-    if not has_feature and getattr(subscription.plan, "plan_type", None) == "nutritionist":
-        has_feature = getattr(subscription.plan, f"nutri_{feature_flag}", False)
-
-    if not has_feature:
-        raise PermissionDenied(
-            f"This feature is not included in your {subscription.plan.name} plan."
-        )
-
-    return subscription
+    # 4. Feature not enabled on the user's current plan
+    raise PermissionDenied(
+        f"This feature is not included in your {subscription.plan.name} plan."
+    )
 
 
 def get_razorpay_clients():
