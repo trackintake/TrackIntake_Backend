@@ -132,3 +132,45 @@ def activate_plan_for_user(user, plan):
         is_active=True,
     )
 
+
+def assign_free_plan_if_none(user, record_payment=True):
+    """
+    Ensure a newly created user/patient gets the active zero-price (free) plan
+    automatically if they do not already have an active subscription.
+    """
+    import uuid
+    from .models import Plan, Payment
+
+    today = timezone.now().date()
+    existing = (
+        UserSubscription.objects
+        .filter(user=user, is_active=True, end_date__gte=today)
+        .select_related("plan")
+        .first()
+    )
+    if existing:
+        return existing
+
+    plan_type = "nutritionist" if getattr(user, "role", "user") == "nutritionist" else "patient"
+    free_plan = (
+        Plan.objects
+        .filter(plan_type=plan_type, price=0, is_active=True)
+        .order_by("id")
+        .first()
+    )
+    if not free_plan:
+        return None
+
+    sub = activate_plan_for_user(user=user, plan=free_plan)
+    if record_payment:
+        Payment.objects.create(
+            user=user,
+            plan=free_plan,
+            amount=0,
+            payment_type="subscription",
+            razorpay_order_id=f"free_auto_{user.id}_{uuid.uuid4().hex[:12]}",
+            razorpay_payment_id=f"free_auto_pay_{uuid.uuid4().hex[:12]}",
+            status="success",
+        )
+    return sub
+

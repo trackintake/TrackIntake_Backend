@@ -562,15 +562,8 @@ class RegisterSerializer(serializers.ModelSerializer):
 
         else:
             # ── Priority 2: Auto-assign the free plan ──────────────────────────
-            plan_type = 'nutritionist' if role == 'nutritionist' else 'patient'
-            free_plan = (
-                Plan.objects
-                .filter(plan_type=plan_type, price=0, is_active=True)
-                .order_by("id")
-                .first()
-            )
-            if free_plan:
-                activate_plan_for_user(user=user, plan=free_plan)
+            from subscriptions.services import assign_free_plan_if_none
+            assign_free_plan_if_none(user)
 
         return user
 
