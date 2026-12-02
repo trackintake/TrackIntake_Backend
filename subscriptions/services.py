@@ -42,11 +42,6 @@ def check_patient_ai_diet_access(patient):
             "Patient does not have an active subscription."
         )
 
-    if subscription.plan.price == 0:
-        raise PermissionDenied(
-            "Patient does not have an active subscription."
-        )
-
     if not subscription.plan.ai_diet_allowed:
         raise PermissionDenied(
             f"AI Diet is not included in the patient's "
