@@ -37,7 +37,7 @@ Nutritionist: {appointment.nutritionist.full_name}
 
 Please be available on time.
 
-– TrackEats Team
+– TrackIntake Team
 """
 
         send_appointment_email(

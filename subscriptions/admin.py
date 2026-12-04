@@ -152,11 +152,51 @@ class PlanAdmin(admin.ModelAdmin):
             return format_html(badges)
 
 
+from django.utils import timezone
+
+
+class NeedsInHouseAssignFilter(admin.SimpleListFilter):
+    title = "In-House Nutritionist"
+    parameter_name = "inhouse_assign"
+
+    def lookups(self, request, model_admin):
+        return [("needs_assign", "⚠️ Paid — Needs In-House Assign")]
+
+    def queryset(self, request, queryset):
+        if self.value() == "needs_assign":
+            from nutritionist.models import PatientAssignment
+            assigned_ids = PatientAssignment.objects.filter(
+                nutritionist__nutritionist_profile__nutritionist_type="inhouse"
+            ).values_list("patient_id", flat=True)
+            return queryset.filter(
+                is_active=True,
+                end_date__gte=timezone.now().date(),
+                user__role="user",
+                plan__price__gt=0,
+                plan__appointment_allowed=True,
+            ).exclude(user_id__in=assigned_ids)
+        return queryset
+
+
 @admin.register(UserSubscription)
 class UserSubscriptionAdmin(admin.ModelAdmin):
-    list_display = ("user", "plan", "start_date", "end_date", "is_active")
-    list_filter = ("is_active", "plan__plan_type", "plan")
+    list_display = ("user", "plan", "inhouse_assignment_status", "start_date", "end_date", "is_active")
+    list_filter = ("is_active", NeedsInHouseAssignFilter, "plan__plan_type", "plan")
     search_fields = ("user__email",)
+
+    @admin.display(description="In-House Assignment")
+    def inhouse_assignment_status(self, obj):
+        if getattr(obj.user, "role", "user") != "user":
+            return "-"
+        from nutritionist.models import PatientAssignment
+        if PatientAssignment.objects.filter(
+            patient=obj.user,
+            nutritionist__nutritionist_profile__nutritionist_type="inhouse",
+        ).exists():
+            return format_html('<span style="padding:3px 8px; border-radius:10px; font-weight:700; font-size:11px; background:#dcfce7; color:#15803d;">✅ Assigned</span>')
+        if obj.is_active and obj.plan.price > 0 and obj.plan.appointment_allowed:
+            return format_html('<span style="padding:3px 8px; border-radius:10px; font-weight:700; font-size:11px; background:#ffedd5; color:#c2410c; border:1px solid #fdba74;">⚠️ Assign In-House</span>')
+        return format_html('<span style="color:#94a3b8; font-size:11px;">Not Needed / Unassigned</span>')
 
 
 @admin.register(Payment)

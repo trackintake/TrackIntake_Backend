@@ -679,13 +679,13 @@ class VerifyPaymentView(APIView):
             else:
                 from .models import Plan
                 from datetime import timedelta
-                base_plan = Plan.objects.filter(target_role="patient").order_by("price").first() or Plan.objects.first()
+                base_plan = Plan.objects.filter(plan_type="patient").order_by("price").first() or Plan.objects.first()
                 if not base_plan:
                     base_plan = Plan.objects.create(
                         name="Standard Consultation",
                         price=0,
                         duration_days=30,
-                        target_role="patient"
+                        plan_type="patient"
                     )
                 new_sub = UserSubscription.objects.create(
                     user_id=user_id,
@@ -782,7 +782,7 @@ class PayConsultationFeeView(APIView):
         if subscription and subscription.plan:
             plan_record = subscription.plan
         else:
-            plan_record = Plan.objects.filter(target_role="patient").order_by("price").first() or Plan.objects.first()
+            plan_record = Plan.objects.filter(plan_type="patient").order_by("price").first() or Plan.objects.first()
 
         client = razorpay.Client(
             auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
@@ -804,6 +804,7 @@ class PayConsultationFeeView(APIView):
             plan=plan_record,
             amount=int_amount,
             payment_type="consultation_fee",
+            slot_id=slot_id,
             razorpay_order_id=order["id"],
             status="pending",
         )

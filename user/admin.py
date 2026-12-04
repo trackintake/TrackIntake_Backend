@@ -1,4 +1,6 @@
-# from django.contrib import admin
+# from django.utils import timezone
+from django.utils.html import format_html
+from django.contrib import admin
 # from django import forms
 # from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 # from django.contrib.auth.forms import ReadOnlyPasswordHashField
@@ -188,6 +190,8 @@
 
 
 import re
+from django.utils import timezone
+from django.utils.html import format_html
 from django.contrib import admin
 from django import forms
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
@@ -238,6 +242,35 @@ class CustomUserChangeForm(forms.ModelForm):
         model = User
         fields = ("email", "full_name", "role", "is_active", "is_blocked", "blocked_reason", "is_admin")
 
+class PendingInHouseAssignmentFilter(admin.SimpleListFilter):
+    title = "In-House Nutritionist Status"
+    parameter_name = "inhouse_assignment"
+
+    def lookups(self, request, model_admin):
+        return [
+            ("pending_paid", "⚠️ Paid Plan — Needs In-House Assign"),
+            ("assigned", "✅ In-House Assigned"),
+        ]
+
+    def queryset(self, request, queryset):
+        today = timezone.now().date()
+        assigned_ids = PatientAssignment.objects.filter(
+            nutritionist__nutritionist_profile__nutritionist_type="inhouse"
+        ).values_list("patient_id", flat=True)
+
+        if self.value() == "pending_paid":
+            return queryset.filter(
+                role="user",
+                subscriptions__is_active=True,
+                subscriptions__end_date__gte=today,
+                subscriptions__plan__price__gt=0,
+                subscriptions__plan__appointment_allowed=True,
+            ).exclude(id__in=assigned_ids).distinct()
+        if self.value() == "assigned":
+            return queryset.filter(role="user", id__in=assigned_ids).distinct()
+        return queryset
+
+
 # ------------------------------
 # Custom User Admin Configuration
 # ------------------------------
@@ -245,9 +278,34 @@ class CustomUserAdmin(BaseUserAdmin):
     form = CustomUserChangeForm
     add_form = CustomUserCreationForm
 
-    list_display = ("email", "full_name", "phone_number", "role", "date_joined", "is_active", "is_blocked", "is_admin")
-    list_filter = ("role", "is_active", "is_blocked", "is_admin", "date_joined")
+    list_display = ("email", "full_name", "phone_number", "role", "inhouse_assignment_badge", "date_joined", "is_active", "is_blocked", "is_admin")
+    list_filter = ("role", PendingInHouseAssignmentFilter, "is_active", "is_blocked", "is_admin", "date_joined")
     actions = ["block_selected_users", "unblock_selected_users"]
+
+    @admin.display(description="In-House Status")
+    def inhouse_assignment_badge(self, obj):
+        if getattr(obj, "role", "user") != "user":
+            return "-"
+        has_inhouse = PatientAssignment.objects.filter(
+            patient=obj,
+            nutritionist__nutritionist_profile__nutritionist_type="inhouse",
+        ).exists()
+        if has_inhouse:
+            return format_html(
+                '<span style="padding:3px 8px; border-radius:10px; font-weight:700; font-size:11px; background:#dcfce7; color:#15803d;">✅ Assigned</span>'
+            )
+        today = timezone.now().date()
+        has_paid = obj.subscriptions.filter(
+            is_active=True,
+            end_date__gte=today,
+            plan__price__gt=0,
+            plan__appointment_allowed=True,
+        ).exists()
+        if has_paid:
+            return format_html(
+                '<span style="padding:3px 8px; border-radius:10px; font-weight:700; font-size:11px; background:#ffedd5; color:#c2410c; border:1px solid #fdba74;">⚠️ Paid — Assign In-House</span>'
+            )
+        return format_html('<span style="color:#94a3b8; font-size:11px;">Unassigned</span>')
 
     fieldsets = (
         (None, {"fields": ("email", "password")}),

@@ -44,7 +44,7 @@ def get_gemini_models_to_try() -> list:
 # --- Internal Helper Functions (No changes needed here) ---
 def _serialize_user_profile(profile: UserProfile) -> dict:
     """Serializes the complete UserProfile model into a dictionary."""
-    return {"date_of_birth": profile.date_of_birth.strftime('%Y-%m-%d') if profile.date_of_birth else None,"country": profile.country,"city": profile.city,"gender": profile.gender,"occupation": profile.occupation,"height_cm": profile.height_cm,"weight_kg": profile.weight_kg,"activity_level": profile.activity_level,"goal": profile.goal,"diet_type": profile.diet_type,"allergies": profile.allergies,"is_diabetic": profile.is_diabetic,"is_hypertensive": profile.is_hypertensive,"has_heart_condition": profile.has_heart_condition,"has_thyroid_disorder": profile.has_thyroid_disorder,"has_arthritis": profile.has_arthritis,"has_gastric_issues": profile.has_gastric_issues,"other_chronic_condition": profile.other_chronic_condition,"family_history": profile.family_history,"is_pregnant": profile.is_pregnant,"due_date": profile.due_date.strftime('%Y-%m-%d') if profile.due_date else None,"is_breastfeeding": profile.is_breastfeeding,"current_trimester": profile.current_trimester,}
+    return {"date_of_birth": profile.date_of_birth.strftime('%Y-%m-%d') if profile.date_of_birth else None,"country": profile.country,"state": getattr(profile, "state", None),"city": profile.city,"gender": profile.gender,"occupation": profile.occupation,"height_cm": profile.height_cm,"weight_kg": profile.weight_kg,"activity_level": profile.activity_level,"goal": profile.goal,"diet_type": profile.diet_type,"allergies": profile.allergies,"is_diabetic": profile.is_diabetic,"is_hypertensive": profile.is_hypertensive,"has_heart_condition": profile.has_heart_condition,"has_thyroid_disorder": profile.has_thyroid_disorder,"has_arthritis": profile.has_arthritis,"has_gastric_issues": profile.has_gastric_issues,"other_chronic_condition": profile.other_chronic_condition,"family_history": profile.family_history,"is_pregnant": profile.is_pregnant,"due_date": profile.due_date.strftime('%Y-%m-%d') if profile.due_date else None,"is_breastfeeding": profile.is_breastfeeding,"current_trimester": profile.current_trimester,}
 def _serialize_lab_report(report: LabReport | None) -> dict:
     """Serializes the complete LabReport model into a dictionary."""
     if not report: return {}
@@ -168,16 +168,18 @@ SUGGESTED DAILY CALORIC BUDGET DISTRIBUTION:
 
 --- GUIDELINES ---
 1. STRICT CALORIE ALIGNMENT (CRITICAL): The sum of Calories for all 7 meals in each day (Day 1, Day 2, Day 3) MUST add up to the daily target of {rec_cals} kcal (±3%). Adjust dish portion sizes (grams, bowls, spoons) so that total calories and macronutrients strictly adhere to this target.
-2. Food Culture & Region: Strictly align dishes with Country: {profile_dict.get("country", "Not specified")} and City: {profile_dict.get("city", "Not specified")}. Use staple local carbs, oils, vegetables, and proteins.
-3. Realistic Household Portions & Grams (CRITICAL): Every meal item MUST specify intuitive household serving measures (e.g., small/medium bowl / katori, cup, tbsp/tsp, glass, number of rotis/eggs) combined with exact gram/ml equivalents in parentheses.
+2. Food Culture & Regional Habits (CRITICAL): Strictly align dishes with Country: {profile_dict.get("country") or "Not specified"}, State: {profile_dict.get("state") or "Not specified"}, and City: {profile_dict.get("city") or "Not specified"}. Use staple local grains, dals, oils, vegetables, spices, and traditional meal patterns common in that specific state and city.
+3. Strict Diet Type & Allergy Safety (CRITICAL): Strictly follow `diet_type` ({profile_dict.get("diet_type") or "Not specified"}) — never include meat/poultry/fish/eggs for Vegetarian/Vegan, or dairy/eggs for Vegan. NEVER include any ingredient or derivative matching `allergies` ({profile_dict.get("allergies") or "None"}).
+4. Medical Conditions & Lab Biomarker Protocols (CRITICAL): Tailor every meal and clinical suggestion to all active profile conditions (diabetes, hypertension, heart condition, thyroid, arthritis/uric acid, gastric/IBS, other_chronic_condition, pregnancy/trimester, breastfeeding) AND all available Lab Report biomarkers (fasting/postprandial sugar, HbA1c, lipid profile, BP, TSH, Vitamin D3/B12, uric acid, creatinine/urea, ALT/AST, CRP/ESR).
+5. Realistic Household Portions & Grams (CRITICAL): Every meal item MUST specify intuitive household serving measures (e.g., small/medium bowl / katori, cup, tbsp/tsp, glass, number of rotis/eggs) combined with exact gram/ml equivalents in parentheses.
    - Required format examples:
      * "1 Small Bowl Dal Tadka (200g) with 1 Bowl Jeera Rice (200g) and 2 tbsp Mixed Veg Sabzi (150g)"
      * "2 Medium Rotis (60g) with 1 Medium Bowl Palak Paneer (150g) and 1 Small Cup Cucumber Raita (100g)"
      * "1 Bowl Oats Porridge (180g) with 1 tbsp Chia Seeds (10g) and 1/2 Sliced Apple (60g)"
      * "1 Glass Warm Turmeric Milk (200ml) with 4 Soaked Almonds (10g)"
-4. Complete Nutrition: Provide exact numeric `Gram_Equivalent`, `Calories`, `Protein`, `Carbs`, `Fats`, `Sugar`, and `Fiber` for every meal.
-5. Suggestions: 4 concise cards (1-2 sentences each) for "avoid" (Foods to Avoid), "follow" (Foods to Follow), "exercise" (Exercise & Activity), and "lifestyle" (Lifestyle & Hydration).
-6. Output ONLY valid JSON matching this schema.
+6. Complete Nutrition: Provide exact numeric `Gram_Equivalent`, `Calories`, `Protein`, `Carbs`, `Fats`, `Sugar`, and `Fiber` for every meal.
+7. Suggestions: 4 concise cards (1-2 sentences each) for "avoid" (Foods to Avoid), "follow" (Foods to Follow), "exercise" (Exercise & Activity), and "lifestyle" (Lifestyle & Hydration).
+8. Output ONLY valid JSON matching this schema.
 
 --- JSON SCHEMA REQUIRED ---
 {{

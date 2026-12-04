@@ -20,7 +20,7 @@ def send_resend_email(to, subject, html=None, text=None, from_email=None):
         return None
 
     resend.api_key = api_key
-    sender = from_email or getattr(settings, 'DEFAULT_FROM_EMAIL', "TrackEats <no-reply@trackintake.co.in>")
+    sender = from_email or getattr(settings, 'DEFAULT_FROM_EMAIL', "TrackIntake <no-reply@trackintake.co.in>")
     recipient = [to] if isinstance(to, str) else to
 
     payload = {

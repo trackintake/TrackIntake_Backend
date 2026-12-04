@@ -52,6 +52,32 @@ def check_patient_ai_diet_access(patient):
 
 
 
+def has_consultation_quota(user, consult_type: str):
+    """
+    Checks whether `user` has an active subscription allowing a booking of `consult_type`
+    without per-slot payment. Respects `0 == Unlimited` when `appointment_allowed=True`.
+    Returns `(bool, UserSubscription | None)`.
+    """
+    from subscriptions.utils import get_active_subscription
+
+    subscription = get_active_subscription(user)
+    if not subscription:
+        return False, None
+
+    plan = subscription.plan
+    if consult_type == "inhouse":
+        if plan and plan.appointment_allowed and plan.inhouse_consults == 0:
+            return True, subscription
+        return subscription.remaining_inhouse > 0, subscription
+
+    if consult_type == "expert":
+        if plan and plan.appointment_allowed and plan.expert_consults == 0:
+            return True, subscription
+        return subscription.remaining_expert > 0, subscription
+
+    return False, subscription
+
+
 @transaction.atomic
 def consume_consultation(user, consult_type: str):
     """

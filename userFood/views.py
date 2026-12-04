@@ -955,7 +955,7 @@ def _send_daily_suggestion_email(user, result, send_resend_email):
       </table>
 
       <p style="color:#6e7d8f;font-size:11px;margin-top:28px;text-align:center">
-        TrackEats · Stay consistent, hit your goals 💪
+        TrackIntake · Stay consistent, hit your goals 💪
       </p>
     </div></body></html>"""
 

@@ -587,10 +587,13 @@ def suggest_foods_gemini(remaining_nutrients: dict, user_profile, meal_type: str
 
     diet_type = getattr(user_profile, "diet_type",   "Any") or "Any"
     country = getattr(user_profile, "country",     "India") or "India"
+    state = getattr(user_profile, "state",       "") or ""
+    city = getattr(user_profile, "city",        "") or ""
     allergies = getattr(user_profile, "allergies",   "None") or "None"
     is_diabetic = bool(getattr(user_profile, "is_diabetic", False))
 
     meal_hint = f"for {meal_type}" if meal_type else "for any meal"
+    region_str = ", ".join(p for p in [city, state, country] if p)
 
     prompt = f"""
 You are a clinical nutritionist AI. Suggest 5 whole-food meal options {meal_hint}
@@ -598,13 +601,13 @@ for a person with the following profile:
 - Remaining calories today : {remaining_nutrients.get('calories', 400)} kcal
 - Remaining protein today  : {remaining_nutrients.get('protein_g', 25)}g
 - Diet type                : {diet_type}
-- Country / cuisine pref   : {country}
+- Region / cuisine pref    : {region_str}
 - Allergies                : {allergies}
 - Diabetic                 : {is_diabetic}
 
 Rules:
-1. Suggest region-appropriate foods for {country}.
-2. Respect diet type — no Non-Vegetarian items if diet is vegetarian/vegan.
+1. Suggest region-appropriate foods for {region_str}.
+2. Respect diet type — no Non-Vegetarian items if diet is vegetarian/vegan, and strictly avoid all listed allergens ({allergies}).
 3. Each food's calories MUST be <= {remaining_nutrients.get('calories', 400) * 0.75:.0f} kcal.
 4. If diabetic, keep estimated_gi < 55.
 5. Return ONLY a valid JSON array of exactly 5 objects. No markdown, no preamble.
@@ -1048,6 +1051,7 @@ def generate_ai_food_suggestions(
     diet_type = getattr(user_profile, "diet_type", "other") or "other"
     allergies = getattr(user_profile, "allergies", "None") or "None"
     country = getattr(user_profile, "country", "India") or "India"
+    state = getattr(user_profile, "state", "") or ""
     city = getattr(user_profile, "city", "") or ""
 
     # 2. Medical conditions (Profile + Lab confirmed)
@@ -1103,7 +1107,7 @@ You are an expert Clinical Dietitian & AI Nutritionist.
 Analyze the following patient profile and generate {target_count} highly accurate, clinically validated food recommendations for period='{period}'.
 
 PATIENT HEALTH PROFILE:
-- Demographics: Age: {age_str}, Gender: {gender}, Country: {country}, City: {city}
+- Demographics: Age: {age_str}, Gender: {gender}, Country: {country}, State: {state or 'N/A'}, City: {city or 'N/A'}
 - Anthropometrics: Height: {height_cm or 'N/A'} cm, Weight: {weight_kg or 'N/A'} kg, BMI: {bmi or 'N/A'}
 - Goal: {user_goal}, Activity Level: {activity_level}
 - Dietary Preference: {diet_type}
@@ -1130,7 +1134,7 @@ PATIENT HEALTH PROFILE:
 CLINICAL RULES:
 1. Strict Diet Adherence: If vegetarian/vegan, do NOT suggest meat, poultry, fish, or eggs (if vegan, no dairy/eggs).
 2. Strict Allergy Safety: NEVER include any allergen listed ({allergies}).
-3. Cultural Familiarity: Suggest authentic, widely accessible whole foods commonly eaten in {country} (and {city} if known).
+3. Cultural Familiarity: Suggest authentic, widely accessible whole foods commonly eaten in {country} ({state or 'any state'}, {city or 'any city'}).
 4. Condition Protocols:
    - If diabetic: Glycemic Index < 55, low glycemic load, high soluble fiber, minimal refined sugars.
    - If hypertensive: Low sodium (< 450mg), potassium/magnesium rich (e.g. leafy greens, seeds, legumes).

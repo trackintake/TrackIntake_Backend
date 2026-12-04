@@ -65,7 +65,7 @@ def send_email_notification_CALORIE(to_email, subject, message, calories, target
             
             <hr style="margin-top: 30px;">
             <p style="font-size: 12px; color: #888; text-align: center;">
-                This is an automated message from <b>TrackEats</b>. You're receiving this because you logged your meals today.
+                This is an automated message from <b>TrackIntake</b>. You're receiving this because you logged your meals today.
             </p>
         </div>
     </body>
@@ -101,7 +101,7 @@ def send_email_notification_WATER(to_email, subject, message, consumed_ml, targe
         </table>
         <p style="margin-top:20px;">🚰 Keep drinking water regularly for better health.</p>
         <hr>
-        <p style="font-size: 12px; color: #888;">This is an automated message from TrackEats.</p>
+        <p style="font-size: 12px; color: #888;">This is an automated message from TrackIntake.</p>
     </body>
     </html>
     """

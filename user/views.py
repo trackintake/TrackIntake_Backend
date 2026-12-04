@@ -102,7 +102,7 @@ class SendOTPView(views.APIView):
         from utils.resend_email import send_resend_email_async, send_resend_email
 
         html = f"""
-            <h2>Your TrackEats OTP</h2>
+            <h2>Your TrackIntake OTP</h2>
             <p>Your OTP is: <strong>{otp}</strong></p>
             <p>It is valid for 10 minutes.</p>
         """
@@ -110,7 +110,7 @@ class SendOTPView(views.APIView):
         try:
             send_resend_email_async(
                 to=email,
-                subject="Your TrackEats OTP Code",
+                subject="Your TrackIntake OTP Code",
                 html=html,
             )
         except Exception as email_err:
