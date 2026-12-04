@@ -10,7 +10,7 @@ from django.utils import timezone
 from datetime import datetime, timedelta
 from .models import AppointmentReminder, AppointmentFeedback, AppointmentNotification
 from nutritionist.models import PatientAssignment, NutritionistProfile
-from subscriptions.services import consume_consultation
+from subscriptions.services import consume_consultation, has_consultation_quota
 from appointments.zoom_service import create_zoom_meeting
 from .email_utils import send_booking_confirmation_emails
 User = get_user_model()
@@ -224,17 +224,7 @@ class AppointmentCreateSerializer(serializers.Serializer):
         # Check if offline payment is allowed later (at clinic / cash)
         is_offline_pay_later = (appointment_type == "IN_PERSON" and not offline_payment_required)
 
-        from subscriptions.utils import get_active_subscription
-        subscription = get_active_subscription(user)
-
-        consumed_quota = False
-
-        # If user has an active subscription with quota, consume quota
-        if subscription:
-            if consult_type == "inhouse" and subscription.remaining_inhouse > 0:
-                consumed_quota = True
-            elif consult_type == "expert" and subscription.remaining_expert > 0:
-                consumed_quota = True
+        consumed_quota, subscription = has_consultation_quota(user, consult_type)
 
         is_variable_slot = (getattr(slot, "pricing_mode", "FIXED") == "VARIABLE" and category == "EXPERT")
 
@@ -317,7 +307,7 @@ class AppointmentCreateSerializer(serializers.Serializer):
                     meeting_link = f"https://zoom.us/j/trackintake-{slot.id}"
 
             # Calculate financial parameters based on slot type with platform commission
-            from nutritionist.models import InHousePricingConfig, NutritionistProfile
+            from nutritionist.models import InHousePricingConfig
             config = InHousePricingConfig.objects.first()
             prof = NutritionistProfile.objects.filter(user=slot.nutritionist).first()
             if prof and prof.custom_commission_percent is not None:
@@ -336,23 +326,63 @@ class AppointmentCreateSerializer(serializers.Serializer):
                 payout_status = "NOT_APPLICABLE"
                 appointment_status = "PENDING_REVIEW"
             else:
+                from subscriptions.models import Payment
+                paid_slot_payment = (
+                    Payment.objects.select_for_update()
+                    .filter(
+                        user=user,
+                        payment_type="consultation_fee",
+                        status="success",
+                        is_consumed=False,
+                        slot_id=slot.id,
+                    )
+                    .order_by("-created_at")
+                    .first()
+                )
+                if not paid_slot_payment:
+                    paid_slot_payment = (
+                        Payment.objects.select_for_update()
+                        .filter(
+                            user=user,
+                            payment_type="consultation_fee",
+                            status="success",
+                            is_consumed=False,
+                        )
+                        .order_by("-created_at")
+                        .first()
+                    )
+
                 appointment_status = "CONFIRMED"
-                fee_amount = real_price
                 commission_rate = current_comm_rate
-                commission_amount = round(fee_amount * (commission_rate / 100.0), 2)
-                payout_amount = max(0.00, round(fee_amount - commission_amount, 2))
 
                 if is_offline_pay_later and not consumed_quota:
                     # In-Person where patient pays cash/card directly at the clinic to nutritionist
+                    fee_amount = real_price
                     payment_status = "UNPAID"
                     payout_status = "NOT_APPLICABLE"
                     payout_amount = 0.00
                     commission_amount = 0.00
-                else:
-                    # All platform payments (virtual consultations, or clinic visits requiring online payment, or plan quota consumed)
-                    # Revenue is collected by platform, so Admin owes payout to the nutritionist
+                elif consumed_quota and not paid_slot_payment:
+                    # Covered by active subscription plan quota / unlimited consultations (₹0 paid on slot)
+                    fee_amount = 0.00
+                    commission_amount = 0.00
+                    payout_amount = 0.00
                     payment_status = "PAID"
-                    payout_status = "PENDING"
+                    payout_status = "NOT_APPLICABLE"
+                else:
+                    # Patient paid per-slot via Razorpay (or zero-fee slot)
+                    if paid_slot_payment:
+                        paid_slot_payment.is_consumed = True
+                        paid_slot_payment.slot_id = slot.id
+                        paid_slot_payment.save(update_fields=["is_consumed", "slot_id"])
+                        fee_amount = float(paid_slot_payment.amount) if paid_slot_payment.amount and paid_slot_payment.amount > 0 else real_price
+                    else:
+                        fee_amount = real_price
+
+                    commission_amount = round(fee_amount * (commission_rate / 100.0), 2)
+                    payout_amount = max(0.00, round(fee_amount - commission_amount, 2))
+                    payment_status = "PAID"
+                    payout_status = "PENDING" if fee_amount > 0 else "NOT_APPLICABLE"
 
             # ✅ CREATE APPOINTMENT WITH LINK & SNAPSHOTS
             appointment = Appointment.objects.create(

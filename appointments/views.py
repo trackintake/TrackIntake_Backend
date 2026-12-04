@@ -374,9 +374,22 @@ class MyInHouseNutritionistView(APIView):
                 .first()
             )
         if not assignment:
+            from subscriptions.utils import get_active_subscription
+            active_sub = get_active_subscription(request.user)
+            has_paid_inhouse_plan = bool(
+                active_sub
+                and active_sub.plan
+                and active_sub.plan.price > 0
+                and active_sub.plan.appointment_allowed
+            )
             return Response(
-                {"detail": "No in-house nutritionist assigned"},
-                status=404
+                {
+                    "assigned": False,
+                    "has_paid_inhouse_plan": has_paid_inhouse_plan,
+                    "plan_name": active_sub.plan.name if active_sub and active_sub.plan else None,
+                    "detail": "Waiting for Admin to assign your In-House Nutritionist.",
+                },
+                status=status.HTTP_200_OK,
             )
 
         nutri = assignment.nutritionist
@@ -385,6 +398,7 @@ class MyInHouseNutritionistView(APIView):
         photo_url = profile.profile_photo.url if profile and profile.profile_photo else None
 
         return Response({
+            "assigned": True,
             "nutritionist_id": nutri.id,
             "nutritionist_name": nutri.full_name or nutri.email,
             "nutritionist_email": nutri.email,

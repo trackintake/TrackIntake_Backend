@@ -8,7 +8,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = UserProfile
         fields = [
-            'date_of_birth', 'age', 'country', 'city', 'mobile_number', 'gender', 
+            'date_of_birth', 'age', 'country', 'state', 'city', 'mobile_number', 'gender', 
             'height_cm', 'weight_kg', 'bmi',
             'occupation', 'activity_level', 'goal', 'diet_type', 'allergies',
             'is_diabetic', 'is_hypertensive', 'has_heart_condition', 

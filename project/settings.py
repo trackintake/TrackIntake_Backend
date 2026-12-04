@@ -249,7 +249,7 @@ EMAIL_USE_SSL = False
 
 EMAIL_HOST_USER = "resend"
 EMAIL_HOST_PASSWORD = os.getenv("RESEND_API_KEY")
-DEFAULT_FROM_EMAIL = "TrackEats <no-reply@trackintake.co.in>"
+DEFAULT_FROM_EMAIL = "TrackIntake <no-reply@trackintake.co.in>"
 
 
 # ADD THIS BLOCK:

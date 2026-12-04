@@ -255,3 +255,172 @@ class AppointmentBookingTests(TestCase):
         appt = Appointment.objects.get(id=appt_id)
         self.assertEqual(appt.payment_status, "PAID")
         self.assertEqual(appt.payout_status, "NOT_APPLICABLE")
+
+    @patch("appointments.serializers.send_booking_confirmation_emails")
+    @patch("appointments.serializers.create_zoom_meeting")
+    def test_unlimited_plan_allows_free_booking_without_fake_payout(self, mock_zoom, mock_email):
+        """Plans with 0=Unlimited and appointment_allowed=True allow booking without charging or fake pending payout."""
+        from subscriptions.models import Plan, UserSubscription
+        mock_zoom.return_value = {"join_url": "https://zoom.us/j/unlimited"}
+        self.nutri_profile.online_price = 500.00
+        self.nutri_profile.save()
+
+        plan = Plan.objects.create(
+            name="Unlimited Care",
+            plan_type="patient",
+            price=999,
+            duration_days=30,
+            appointment_allowed=True,
+            inhouse_consults=0,
+            expert_consults=0,
+        )
+        sub = UserSubscription.objects.create(
+            user=self.patient,
+            plan=plan,
+            start_date=timezone.now().date(),
+            end_date=timezone.now().date() + timedelta(days=30),
+            remaining_inhouse=0,
+            remaining_expert=0,
+            is_active=True,
+        )
+
+        self.client.force_authenticate(user=self.patient)
+        res = self.client.post("/api/appointments/book/", {
+            "slot_id": self.virtual_slot.id,
+            "appointment_category": "IN_HOUSE",
+            "appointment_type": "VIRTUAL",
+        }, format="json")
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+
+        appt = Appointment.objects.get(slot=self.virtual_slot)
+        self.assertEqual(float(appt.fee_amount), 0.00)
+        self.assertEqual(float(appt.payout_amount), 0.00)
+        self.assertEqual(appt.payment_status, "PAID")
+        self.assertEqual(appt.payout_status, "NOT_APPLICABLE")
+        sub.refresh_from_db()
+        self.assertEqual(sub.remaining_inhouse, 0)
+
+    @patch("appointments.serializers.send_booking_confirmation_emails")
+    @patch("appointments.serializers.create_zoom_meeting")
+    def test_quota_plan_booking_has_no_fake_pending_payout(self, mock_zoom, mock_email):
+        """Booking using included plan quota decrements remaining count without adding fake pending payout."""
+        from subscriptions.models import Plan, UserSubscription
+        mock_zoom.return_value = {"join_url": "https://zoom.us/j/quota"}
+        self.nutri_profile.online_price = 500.00
+        self.nutri_profile.save()
+
+        plan = Plan.objects.create(
+            name="2-Visit Care",
+            plan_type="patient",
+            price=499,
+            duration_days=30,
+            appointment_allowed=True,
+            inhouse_consults=2,
+            expert_consults=0,
+        )
+        sub = UserSubscription.objects.create(
+            user=self.patient,
+            plan=plan,
+            start_date=timezone.now().date(),
+            end_date=timezone.now().date() + timedelta(days=30),
+            remaining_inhouse=2,
+            remaining_expert=0,
+            is_active=True,
+        )
+
+        self.client.force_authenticate(user=self.patient)
+        res = self.client.post("/api/appointments/book/", {
+            "slot_id": self.virtual_slot.id,
+            "appointment_category": "IN_HOUSE",
+            "appointment_type": "VIRTUAL",
+        }, format="json")
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+
+        appt = Appointment.objects.get(slot=self.virtual_slot)
+        self.assertEqual(float(appt.fee_amount), 0.00)
+        self.assertEqual(float(appt.payout_amount), 0.00)
+        self.assertEqual(appt.payout_status, "NOT_APPLICABLE")
+        sub.refresh_from_db()
+        self.assertEqual(sub.remaining_inhouse, 1)
+
+    @patch("appointments.serializers.send_booking_confirmation_emails")
+    @patch("appointments.serializers.create_zoom_meeting")
+    def test_per_slot_razorpay_payment_records_pending_payout(self, mock_zoom, mock_email):
+        """When patient actually pays per-slot via Razorpay, appointment records fee and PENDING payout."""
+        from subscriptions.models import Plan, Payment, UserSubscription
+        mock_zoom.return_value = {"join_url": "https://zoom.us/j/paid-slot"}
+        self.expert_profile.online_price = 600.00
+        self.expert_profile.save()
+
+        free_plan = Plan.objects.create(
+            name="Free Tier",
+            plan_type="patient",
+            price=0,
+            duration_days=30,
+            appointment_allowed=False,
+            inhouse_consults=0,
+            expert_consults=0,
+        )
+        UserSubscription.objects.create(
+            user=self.patient,
+            plan=free_plan,
+            start_date=timezone.now().date(),
+            end_date=timezone.now().date() + timedelta(days=30),
+            remaining_inhouse=0,
+            remaining_expert=1,
+            is_active=True,
+        )
+        slot_payment = Payment.objects.create(
+            user=self.patient,
+            plan=free_plan,
+            amount=600,
+            payment_type="consultation_fee",
+            slot_id=self.expert_slot.id,
+            razorpay_order_id="order_slot_600",
+            razorpay_payment_id="pay_slot_600",
+            status="success",
+            is_consumed=False,
+        )
+
+        self.client.force_authenticate(user=self.patient)
+        res = self.client.post("/api/appointments/book/", {
+            "slot_id": self.expert_slot.id,
+            "appointment_category": "EXPERT",
+            "appointment_type": "VIRTUAL",
+            "expert_id": self.expert.id,
+        }, format="json")
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+
+        appt = Appointment.objects.get(slot=self.expert_slot)
+        self.assertEqual(float(appt.fee_amount), 600.00)
+        self.assertEqual(appt.payment_status, "PAID")
+        self.assertEqual(appt.payout_status, "PENDING")
+        self.assertEqual(float(appt.payout_amount), 570.00)
+        slot_payment.refresh_from_db()
+        self.assertTrue(slot_payment.is_consumed)
+
+    def test_my_inhouse_nutritionist_pending_returns_200_with_paid_flag(self):
+        """Unassigned patients with an active paid plan get 200 OK assigned=False instead of 404."""
+        from subscriptions.models import Plan, UserSubscription
+        plan = Plan.objects.create(
+            name="In-House Monthly",
+            plan_type="patient",
+            price=2499,
+            duration_days=30,
+            appointment_allowed=True,
+            inhouse_consults=0,
+        )
+        UserSubscription.objects.create(
+            user=self.patient,
+            plan=plan,
+            start_date=timezone.now().date(),
+            end_date=timezone.now().date() + timedelta(days=30),
+            is_active=True,
+        )
+
+        self.client.force_authenticate(user=self.patient)
+        res = self.client.get("/api/appointments/me/in-house-nutritionist/")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertFalse(res.data["assigned"])
+        self.assertTrue(res.data["has_paid_inhouse_plan"])
+        self.assertEqual(res.data["plan_name"], "In-House Monthly")

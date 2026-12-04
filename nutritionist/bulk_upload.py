@@ -29,6 +29,7 @@ TEMPLATE_COLUMNS = [
     {"key": "date_of_birth", "header": "Date of Birth (YYYY-MM-DD)", "required": False, "category": "profile", "type": "date", "help": "Format: YYYY-MM-DD, e.g. 1990-05-15"},
     {"key": "gender", "header": "Gender (male/female/other)", "required": False, "category": "profile", "type": "choice", "choices": ["male", "female", "other"], "help": "male, female, or other"},
     {"key": "country", "header": "Country", "required": False, "category": "profile", "type": "str", "help": "Country of residence"},
+    {"key": "state", "header": "State", "required": False, "category": "profile", "type": "str", "help": "State or region of residence"},
     {"key": "city", "header": "City", "required": False, "category": "profile", "type": "str", "help": "City of residence"},
     {"key": "occupation", "header": "Occupation", "required": False, "category": "profile", "type": "str", "help": "e.g. Software Engineer, Teacher, Doctor"},
     
@@ -626,6 +627,7 @@ def process_patient_bulk_upload(file_obj, nutritionist_user):
             gender = GENDER_MAP.get(raw_gender, "female" if "f" in raw_gender else "male" if raw_gender else "other")
             
             country = str(row_data.get("country") or "").strip() or None
+            state = str(row_data.get("state") or "").strip() or None
             city = str(row_data.get("city") or "").strip() or None
             occupation = str(row_data.get("occupation") or "").strip()
 
@@ -697,6 +699,7 @@ def process_patient_bulk_upload(file_obj, nutritionist_user):
                     user=user,
                     date_of_birth=dob,
                     country=country,
+                    state=state,
                     city=city,
                     mobile_number=mobile_number,
                     gender=gender,

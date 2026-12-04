@@ -297,7 +297,7 @@ class PatientProfileDetailView(APIView):
                 mutable_data = dict(data)
 
             # Clean empty strings and null-like strings for nullable fields
-            nullable_fields = ['date_of_birth', 'height_cm', 'weight_kg', 'country', 'city', 'mobile_number', 'occupation']
+            nullable_fields = ['date_of_birth', 'height_cm', 'weight_kg', 'country', 'state', 'city', 'mobile_number', 'occupation']
             for f in nullable_fields:
                 if f in mutable_data and mutable_data[f] in ['', 'null', 'None', 'undefined']:
                     mutable_data[f] = None
@@ -1268,6 +1268,7 @@ class NutritionistSelfProfileView(APIView):
                 "gender": user_profile.gender if user_profile else "",
                 "date_of_birth": user_profile.date_of_birth if user_profile else None,
                 "city": user_profile.city if user_profile else "",
+                "state": user_profile.state if user_profile else "",
                 "country": user_profile.country if user_profile else "",
             },
             "practice_metrics": {
@@ -1308,6 +1309,8 @@ class NutritionistSelfProfileView(APIView):
             user_profile.date_of_birth = parse_date(str(dob_raw)) if dob_raw else None
         if "city" in data:
             user_profile.city = str(data.get("city") or "").strip()
+        if "state" in data:
+            user_profile.state = str(data.get("state") or "").strip()
         if "country" in data:
             user_profile.country = str(data.get("country") or "").strip()
         user_profile.save()

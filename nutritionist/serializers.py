@@ -104,7 +104,7 @@ class PatientProfileSerializer1(serializers.ModelSerializer):
             mutable_data = dict(data)
 
         # Clean empty strings and null-like strings for nullable fields
-        nullable_fields = ['date_of_birth', 'height_cm', 'weight_kg', 'country', 'city', 'mobile_number', 'occupation']
+        nullable_fields = ['date_of_birth', 'height_cm', 'weight_kg', 'country', 'state', 'city', 'mobile_number', 'occupation']
         for f in nullable_fields:
             if f in mutable_data and mutable_data[f] in ['', 'null', 'None', 'undefined']:
                 mutable_data[f] = None
@@ -300,6 +300,10 @@ class CreatePatientSerializer(serializers.Serializer):
     country = serializers.CharField(
         required=False, allow_blank=True, max_length=100,
         error_messages={'max_length': 'Country cannot exceed 100 characters.'}
+    )
+    state = serializers.CharField(
+        required=False, allow_blank=True, max_length=100,
+        error_messages={'max_length': 'State cannot exceed 100 characters.'}
     )
     occupation = serializers.CharField(
         required=False, allow_blank=True, max_length=100,
