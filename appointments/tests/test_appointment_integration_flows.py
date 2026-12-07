@@ -23,6 +23,24 @@ class AppointmentLifecycleIntegrationTests(TestCase):
             role="user",
         )
 
+        from subscriptions.models import Plan, UserSubscription
+        plan = Plan.objects.create(
+            name="Flow Care",
+            plan_type="patient",
+            price=499,
+            duration_days=30,
+            appointment_allowed=True,
+            inhouse_consults=0,
+            expert_consults=0,
+        )
+        UserSubscription.objects.create(
+            user=self.patient,
+            plan=plan,
+            start_date=timezone.now().date(),
+            end_date=timezone.now().date() + timedelta(days=30),
+            is_active=True,
+        )
+
         self.nutritionist = User.objects.create_user(
             email="flow_nutri@example.com",
             full_name="Dr. Flow Nutri",

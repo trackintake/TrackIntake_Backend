@@ -180,6 +180,7 @@ class MySubscriptionView(APIView):
             "start_date": subscription.start_date,
             "expires_at": subscription.end_date,
             "remaining_days": rem_days,
+            "remaining_consultations": max(subscription.remaining_inhouse or 0, subscription.remaining_expert or 0),
             "remaining_inhouse": subscription.remaining_inhouse,
             "remaining_expert": subscription.remaining_expert,
         })
@@ -660,10 +661,8 @@ class VerifyPaymentView(APIView):
                 from django.db import transaction
                 with transaction.atomic():
                     sub_locked = UserSubscription.objects.select_for_update().get(id=subscription.id)
-                    if consult_type == "inhouse":
-                        sub_locked.remaining_inhouse += 1
-                    elif consult_type == "expert":
-                        sub_locked.remaining_expert += 1
+                    sub_locked.remaining_inhouse += 1
+                    sub_locked.remaining_expert += 1
                     sub_locked.save(
                         update_fields=["remaining_inhouse", "remaining_expert"]
                     )
@@ -692,8 +691,8 @@ class VerifyPaymentView(APIView):
                     plan=base_plan,
                     start_date=timezone.now().date(),
                     end_date=timezone.now().date() + timedelta(days=30),
-                    remaining_inhouse=1 if consult_type == "inhouse" else 0,
-                    remaining_expert=1 if consult_type == "expert" else 0,
+                    remaining_inhouse=1,
+                    remaining_expert=1,
                     is_active=True
                 )
                 return Response({

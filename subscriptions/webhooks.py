@@ -67,10 +67,8 @@ class RazorpayWebhook(APIView):
                 ).first()
 
                 if subscription:
-                    if consult_type == "inhouse":
-                        subscription.remaining_inhouse += 1
-                    elif consult_type == "expert":
-                        subscription.remaining_expert += 1
+                    subscription.remaining_inhouse += 1
+                    subscription.remaining_expert += 1
                     subscription.save(
                         update_fields=["remaining_inhouse", "remaining_expert"]
                     )

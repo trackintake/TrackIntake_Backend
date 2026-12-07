@@ -2,6 +2,7 @@ import uuid
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 from django.core.exceptions import ObjectDoesNotExist
 from .models import Appointment, AvailabilitySlot
 from rest_framework.generics import ListAPIView
@@ -226,10 +227,25 @@ class AppointmentCreateSerializer(serializers.Serializer):
 
         consumed_quota, subscription = has_consultation_quota(user, consult_type)
 
+        if not subscription or not subscription.plan or not subscription.plan.appointment_allowed:
+            raise PermissionDenied(
+                "Appointments are not included in your current subscription plan. Please upgrade your plan to book appointments."
+            )
+
         is_variable_slot = (getattr(slot, "pricing_mode", "FIXED") == "VARIABLE" and category == "EXPERT")
 
-        # If user does NOT have quota, AND upfront payment IS required (not offline pay-later and real_price > 0):
+        from subscriptions.models import Payment
+        has_paid_slot_payment = False
         if not is_variable_slot and not consumed_quota and not is_offline_pay_later and real_price > 0:
+            has_paid_slot_payment = Payment.objects.filter(
+                user=user,
+                payment_type="consultation_fee",
+                status="success",
+                is_consumed=False,
+            ).exists()
+
+        # If user does NOT have quota, has NOT paid per-slot, AND upfront payment IS required:
+        if not is_variable_slot and not consumed_quota and not has_paid_slot_payment and not is_offline_pay_later and real_price > 0:
             raise serializers.ValidationError({
                 "consultation_required": True,
                 "consult_type": consult_type,

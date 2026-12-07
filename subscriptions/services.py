@@ -52,10 +52,11 @@ def check_patient_ai_diet_access(patient):
 
 
 
-def has_consultation_quota(user, consult_type: str):
+def has_consultation_quota(user, consult_type: str = None):
     """
-    Checks whether `user` has an active subscription allowing a booking of `consult_type`
-    without per-slot payment. Respects `0 == Unlimited` when `appointment_allowed=True`.
+    Checks whether `user` has an active subscription allowing appointment bookings
+    and whether they have remaining unified consultation quota (or 0 == Unlimited)
+    without per-slot payment. Only grants quota when `appointment_allowed=True`.
     Returns `(bool, UserSubscription | None)`.
     """
     from subscriptions.utils import get_active_subscription
@@ -65,29 +66,29 @@ def has_consultation_quota(user, consult_type: str):
         return False, None
 
     plan = subscription.plan
-    if consult_type == "inhouse":
-        if plan and plan.appointment_allowed and plan.inhouse_consults == 0:
-            return True, subscription
-        return subscription.remaining_inhouse > 0, subscription
+    if not plan or not plan.appointment_allowed:
+        return False, subscription
 
-    if consult_type == "expert":
-        if plan and plan.appointment_allowed and plan.expert_consults == 0:
-            return True, subscription
-        return subscription.remaining_expert > 0, subscription
+    plan_consults = max(plan.inhouse_consults or 0, plan.expert_consults or 0)
+    if plan_consults == 0:
+        return True, subscription
 
-    return False, subscription
+    remaining = max(subscription.remaining_inhouse or 0, subscription.remaining_expert or 0)
+    return remaining > 0, subscription
 
 
 @transaction.atomic
-def consume_consultation(user, consult_type: str):
+def consume_consultation(user, consult_type: str = None):
     """
-    consult_type: 'expert' | 'inhouse'
+    Consumes 1 consultation from the user's unified consultation pool
+    (applies to both 'expert' and 'inhouse' appointments).
     """
 
     subscription = (
         UserSubscription.objects
         .select_for_update()
         .filter(user=user, is_active=True)
+        .select_related("plan")
         .first()
     )
 
@@ -100,22 +101,20 @@ def consume_consultation(user, consult_type: str):
         subscription.save(update_fields=["is_active"])
         raise PermissionDenied("Subscription expired.")
 
-    if consult_type == "expert":
-        if subscription.plan.expert_consults == 0 and subscription.plan.appointment_allowed:
-            return subscription  # 0 = Unlimited consultations
-        if subscription.remaining_expert <= 0:
-            raise PermissionDenied("No expert consultations left.")
-        subscription.remaining_expert -= 1
+    if not subscription.plan or not subscription.plan.appointment_allowed:
+        raise PermissionDenied("Appointments are not included in your current plan.")
 
-    elif consult_type == "inhouse":
-        if subscription.plan.inhouse_consults == 0 and subscription.plan.appointment_allowed:
-            return subscription  # 0 = Unlimited consultations
-        if subscription.remaining_inhouse <= 0:
-            raise PermissionDenied("No in-house consultations left.")
-        subscription.remaining_inhouse -= 1
+    plan_consults = max(subscription.plan.inhouse_consults or 0, subscription.plan.expert_consults or 0)
+    if plan_consults == 0:
+        return subscription  # 0 = Unlimited consultations
 
-    else:
-        raise ValueError("Invalid consultation type.")
+    remaining = max(subscription.remaining_inhouse or 0, subscription.remaining_expert or 0)
+    if remaining <= 0:
+        raise PermissionDenied("No consultations left.")
+
+    new_remaining = remaining - 1
+    subscription.remaining_inhouse = new_remaining
+    subscription.remaining_expert = new_remaining
 
     subscription.save(
         update_fields=["remaining_expert", "remaining_inhouse"]
@@ -132,14 +131,15 @@ def activate_plan_for_user(user, plan):
     """
     now_date = timezone.now().date()
     new_end_date = now_date + timedelta(days=plan.duration_days)
+    consult_limit = max(plan.inhouse_consults or 0, plan.expert_consults or 0) if plan.appointment_allowed else 0
 
     active_sub = UserSubscription.objects.filter(user=user, is_active=True).first()
     if active_sub:
         active_sub.plan = plan
         active_sub.start_date = now_date
         active_sub.end_date = new_end_date
-        active_sub.remaining_inhouse = plan.inhouse_consults
-        active_sub.remaining_expert = plan.expert_consults
+        active_sub.remaining_inhouse = consult_limit
+        active_sub.remaining_expert = consult_limit
         active_sub.is_active = True
         active_sub.save(update_fields=[
             "plan", "start_date", "end_date", "remaining_inhouse", "remaining_expert", "is_active"
@@ -153,8 +153,8 @@ def activate_plan_for_user(user, plan):
         plan=plan,
         start_date=now_date,
         end_date=new_end_date,
-        remaining_inhouse=plan.inhouse_consults,
-        remaining_expert=plan.expert_consults,
+        remaining_inhouse=consult_limit,
+        remaining_expert=consult_limit,
         is_active=True,
     )
 
