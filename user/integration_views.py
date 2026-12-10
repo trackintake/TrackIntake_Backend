@@ -76,7 +76,7 @@ class IntegrationRegisterView(APIView):
 
                     # Update UserProfile
                     profile_fields = [
-                        'date_of_birth', 'country', 'city', 'mobile_number', 'gender', 
+                        'date_of_birth', 'country', 'state', 'city', 'mobile_number', 'gender', 
                         'height_cm', 'weight_kg', 'occupation', 'activity_level', 'goal', 
                         'diet_type', 'allergies', 'is_diabetic', 'is_hypertensive', 
                         'has_heart_condition', 'has_thyroid_disorder', 'has_arthritis', 
@@ -103,7 +103,7 @@ class IntegrationRegisterView(APIView):
 
                     # Create UserProfile
                     profile_fields = [
-                        'date_of_birth', 'country', 'city', 'mobile_number', 'gender', 
+                        'date_of_birth', 'country', 'state', 'city', 'mobile_number', 'gender', 
                         'height_cm', 'weight_kg', 'occupation', 'activity_level', 'goal', 
                         'diet_type', 'allergies', 'is_diabetic', 'is_hypertensive', 
                         'has_heart_condition', 'has_thyroid_disorder', 'has_arthritis', 

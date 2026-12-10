@@ -77,3 +77,19 @@ class NutritionistRegistrationTests(TestCase):
         self.assertIn("government_id", res.data)
         self.assertFalse(User.objects.filter(email=self.email).exists())
 
+    def test_nutritionist_register_defaults_to_expert_and_saves_city_and_office(self):
+        payload = self._base_payload()
+        payload.pop("nutritionist_type", None)
+        payload["city"] = "Pune"
+        payload["state"] = "Maharashtra"
+        payload["offline_location"] = "Not Available"
+
+        res = self.client.post("/api/signup/", payload, format="multipart")
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
+
+        u = User.objects.get(email=self.email)
+        self.assertEqual(u.nutritionist_profile.nutritionist_type, "expert")
+        self.assertEqual(u.nutritionist_profile.offline_location, "Not Available")
+        self.assertEqual(u.userprofile.city, "Pune")
+        self.assertEqual(u.userprofile.state, "Maharashtra")
+

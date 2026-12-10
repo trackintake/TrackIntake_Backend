@@ -1166,6 +1166,12 @@ class NutritionistSelfProfileView(APIView):
         total_diet_plans = diet_stats['total']
         active_diet_plans = diet_stats['active']
 
+        from appointments.models import AvailabilitySlot
+        upcoming_slots_count = AvailabilitySlot.objects.filter(
+            nutritionist=user,
+            date__gte=timezone.localdate()
+        ).count()
+
         sub = UserSubscription.objects.filter(user=user, is_active=True).select_related("plan").order_by("-created_at").first()
         sub_data = None
         if sub:
@@ -1261,6 +1267,7 @@ class NutritionistSelfProfileView(APIView):
                 "assigned_patients_count": assigned_patients_count,
                 "total_diet_plans": total_diet_plans,
                 "active_diet_plans": active_diet_plans,
+                "upcoming_slots_count": upcoming_slots_count,
             },
             "subscription": sub_data,
         }, status=status.HTTP_200_OK)
