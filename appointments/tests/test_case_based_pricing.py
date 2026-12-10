@@ -24,6 +24,26 @@ class CaseBasedPricingAndExpertTests(TestCase):
             role="user",
         )
 
+        from subscriptions.models import Plan, UserSubscription
+        plan = Plan.objects.create(
+            name="Case Care",
+            plan_type="patient",
+            price=499,
+            duration_days=30,
+            appointment_allowed=True,
+            inhouse_consults=1,
+            expert_consults=1,
+        )
+        UserSubscription.objects.create(
+            user=self.patient,
+            plan=plan,
+            start_date=timezone.now().date(),
+            end_date=timezone.now().date() + timedelta(days=30),
+            remaining_inhouse=0,
+            remaining_expert=0,
+            is_active=True,
+        )
+
         # In-House Nutritionist
         self.inhouse_nutri = User.objects.create_user(
             email="inhouse_case@example.com",

@@ -3,6 +3,11 @@ from .models import Plan
 
 
 class PlanSerializer(serializers.ModelSerializer):
+    consultations = serializers.SerializerMethodField()
+
+    def get_consultations(self, obj):
+        return max(obj.inhouse_consults or 0, obj.expert_consults or 0)
+
     class Meta:
         model = Plan
         fields = [
@@ -27,6 +32,7 @@ class PlanSerializer(serializers.ModelSerializer):
             "Fat_Calculator_allowed",
 
             # Patient Limits
+            "consultations",
             "expert_consults",
             "inhouse_consults",
             "inhouse_consultation_fee",

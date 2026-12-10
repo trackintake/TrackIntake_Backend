@@ -198,10 +198,8 @@ def reconcile_pending_payment(payment):
                     from subscriptions.models import UserSubscription
                     sub = UserSubscription.objects.filter(user=payment.user, is_active=True).first()
                     if sub:
-                        if consult_type == "expert":
-                            sub.remaining_expert += 1
-                        else:
-                            sub.remaining_inhouse += 1
+                        sub.remaining_expert += 1
+                        sub.remaining_inhouse += 1
                         sub.save(update_fields=["remaining_inhouse", "remaining_expert"])
                 elif payment.user and payment.plan:
                     from subscriptions.services import activate_plan_for_user

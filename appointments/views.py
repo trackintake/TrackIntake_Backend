@@ -969,28 +969,20 @@ class NutritionistPayoutsView(APIView):
         if user.role != "nutritionist" and not user.is_staff:
             return Response({"detail": "Only nutritionists can access earnings and payouts."}, status=status.HTTP_403_FORBIDDEN)
 
-        # Auto-sync/backfill any appointments with missing financial calculations from profile
+        # Auto-sync/backfill ONLY legacy paid appointments (fee_amount > 0) missing payout_amount;
+        # never overwrite free plan-covered consultations (fee_amount=0, payout_status='NOT_APPLICABLE').
         profile = getattr(user, "nutritionist_profile", None)
         if profile:
-            online_price = float(profile.online_price or 0.0)
-            offline_price = float(profile.offline_price or 0.0)
-            if online_price > 0 or offline_price > 0:
-                uncalculated = Appointment.objects.filter(
-                    nutritionist=user
-                ).filter(
-                    Q(fee_amount__lte=0) | Q(payout_amount__lte=0, appointment_type="VIRTUAL")
-                )
-                for appt in uncalculated:
-                    price = online_price if appt.appointment_type == "VIRTUAL" else offline_price
-                    if price > 0:
-                        appt.fee_amount = price
-                        if appt.appointment_type == "VIRTUAL":
-                            if appt.payment_status in ["UNPAID", ""]:
-                                appt.payment_status = "PAID"
-                            if appt.payout_status in ["NOT_APPLICABLE", ""]:
-                                appt.payout_status = "PENDING"
-                            appt.payout_amount = price
-                        appt.save(update_fields=["fee_amount", "payment_status", "payout_status", "payout_amount"])
+            uncalculated = Appointment.objects.filter(
+                nutritionist=user,
+                fee_amount__gt=0,
+                payout_status="PENDING",
+                payout_amount__lte=0,
+                appointment_type="VIRTUAL",
+            )
+            for appt in uncalculated:
+                appt.payout_amount = appt.fee_amount
+                appt.save(update_fields=["payout_amount"])
 
         # All online booking appointments where revenue was handled by platform
         qs = Appointment.objects.filter(

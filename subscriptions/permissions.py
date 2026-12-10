@@ -38,45 +38,9 @@ def get_active_nutritionist_subscription(user):
 
 def check_nutritionist_feature(user, feature_name):
     """
-    Checks if a nutritionist user is allowed to access a specific feature.
-    Returns: (is_allowed: bool, message: str, plan_name: str)
+    Practitioners have unrestricted clinical access; blockers apply to patients only.
     """
-    # Admin / Staff override
-    if getattr(user, "is_admin", False) or getattr(user, "is_staff", False) or getattr(user, "role", "") == "admin":
-        return True, None, "Admin"
-
-    sub = get_active_nutritionist_subscription(user)
-    if not sub:
-        return (
-            False,
-            "You do not have an active practitioner subscription. Please choose a plan to access clinical features.",
-            "No Active Plan"
-        )
-
-    if sub == "ADMIN_OVERRIDE":
-        return True, None, "Admin"
-
-    is_allowed = getattr(sub.plan, feature_name, False)
-    if not is_allowed:
-        feature_labels = {
-            "nutri_ai_diet_allowed": "AI Assistant / Smart AI Diet Formulation",
-            "nutri_manual_diet_allowed": "Custom Manual Diet Formulations",
-            "nutri_bulk_upload_allowed": "Bulk Patient CSV/Excel Upload",
-            "nutri_lab_reports_allowed": "Lab Reports Tracking & Biomarker Analysis",
-            "nutri_chat_allowed": "Direct Real-time Patient Messaging",
-            "nutri_smart_assistant_allowed": "Nutro Smart Calorie Assistant",
-            "nutri_online_appointment_allowed": "Online Video Appointments",
-            "nutri_offline_appointment_allowed": "Offline Clinic Appointments",
-            "nutri_export_reports_allowed": "Diet Chart PDF Export & Advanced Analytics",
-        }
-        human_name = feature_labels.get(feature_name, feature_name)
-        return (
-            False,
-            f"Your current tier ({sub.plan.name}) does not support {human_name}. Upgrade your practitioner plan to unlock this feature.",
-            sub.plan.name
-        )
-
-    return True, None, sub.plan.name
+    return True, None, "Practitioner"
 
 
 def check_nutritionist_patient_capacity(user):
