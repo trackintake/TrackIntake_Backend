@@ -314,18 +314,21 @@ class ExpertNutritionistListView(APIView):
         experts = User.objects.filter(
             role="nutritionist",
             nutritionist_profile__nutritionist_type=NutritionistProfile.NutritionistType.EXPERT
-        ).select_related("nutritionist_profile")
+        ).select_related("nutritionist_profile", "userprofile")
         
         from user.serializers import sanitize_json_string_list
 
         data = []
         for u in experts:
             profile = getattr(u, "nutritionist_profile", None)
+            user_prof = getattr(u, "userprofile", None)
             photo_url = profile.profile_photo.url if profile and profile.profile_photo else None
             data.append({
                 "id": u.id,
                 "name": u.full_name or u.username,
                 "email": u.email,
+                "city": user_prof.city if user_prof and user_prof.city else "",
+                "state": user_prof.state if user_prof and user_prof.state else "",
                 "professional_title": profile.professional_title if profile else "Clinical Nutritionist",
                 "qualification": profile.qualification if profile else "",
                 "years_of_experience": profile.years_of_experience if profile else 0,
@@ -354,7 +357,7 @@ class MyInHouseNutritionistView(APIView):
         # Prioritize explicit in-house assignment if multiple exist
         assignment = (
             PatientAssignment.objects.select_related(
-                "nutritionist", "nutritionist__nutritionist_profile"
+                "nutritionist", "nutritionist__nutritionist_profile", "nutritionist__userprofile"
             )
             .filter(
                 patient=request.user,
@@ -366,7 +369,7 @@ class MyInHouseNutritionistView(APIView):
         if not assignment:
             assignment = (
                 PatientAssignment.objects.select_related(
-                    "nutritionist", "nutritionist__nutritionist_profile"
+                    "nutritionist", "nutritionist__nutritionist_profile", "nutritionist__userprofile"
                 )
                 .filter(patient=request.user)
                 .exclude(nutritionist__nutritionist_profile__nutritionist_type=NutritionistProfile.NutritionistType.EXPERT)
@@ -394,6 +397,7 @@ class MyInHouseNutritionistView(APIView):
 
         nutri = assignment.nutritionist
         profile = getattr(nutri, "nutritionist_profile", None)
+        user_prof = getattr(nutri, "userprofile", None)
         from user.serializers import sanitize_json_string_list
         photo_url = profile.profile_photo.url if profile and profile.profile_photo else None
 
@@ -402,6 +406,8 @@ class MyInHouseNutritionistView(APIView):
             "nutritionist_id": nutri.id,
             "nutritionist_name": nutri.full_name or nutri.email,
             "nutritionist_email": nutri.email,
+            "city": user_prof.city if user_prof and user_prof.city else "",
+            "state": user_prof.state if user_prof and user_prof.state else "",
             "professional_title": profile.professional_title if profile else "Clinical Nutritionist",
             "qualification": profile.qualification if profile else "",
             "years_of_experience": profile.years_of_experience if profile else 0,

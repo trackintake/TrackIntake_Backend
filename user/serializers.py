@@ -189,7 +189,9 @@ class RegisterSerializer(serializers.ModelSerializer):
     phone_number = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     verification_token = serializers.CharField(write_only=True)
     role = serializers.CharField(required=False, default='user')
-    nutritionist_type = serializers.CharField(required=False, default='inhouse')
+    nutritionist_type = serializers.CharField(required=False, default='expert')
+    city = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    state = serializers.CharField(required=False, allow_blank=True, allow_null=True)
 
     # Optional Nutritionist Professional & Document Fields
     is_online_available = serializers.BooleanField(required=False, default=True)
@@ -222,7 +224,7 @@ class RegisterSerializer(serializers.ModelSerializer):
         model = User
         fields = [
             'email', 'full_name', 'phone_number', 'password', 'verification_token', 'role',
-            'nutritionist_type',
+            'nutritionist_type', 'city', 'state',
             'is_online_available', 'is_offline_available', 'offline_location',
             'online_price', 'offline_price', 'offline_payment_required',
             'gender', 'date_of_birth', 'professional_title', 'qualification',
@@ -254,7 +256,7 @@ class RegisterSerializer(serializers.ModelSerializer):
 
         # Sanitize optional text fields
         for s_field in [
-            'phone_number', 'gender', 'qualification', 'registration_number',
+            'phone_number', 'gender', 'city', 'state', 'qualification', 'registration_number',
             'issuing_authority', 'current_organization', 'professional_bio', 'offline_location'
         ]:
             if s_field in mutable_data:
@@ -277,10 +279,13 @@ class RegisterSerializer(serializers.ModelSerializer):
                 if val in ['', 'null', 'None', 'undefined', None] or isinstance(val, str):
                     mutable_data.pop(f_field, None)
 
-        # Sanitize nutritionist_type
+        # Sanitize nutritionist_type (default public signups to 'expert')
         if 'nutritionist_type' in mutable_data:
-            val = str(mutable_data['nutritionist_type']).strip().lower()
-            mutable_data['nutritionist_type'] = 'expert' if val == 'expert' else 'inhouse'
+            val = str(mutable_data['nutritionist_type'] or '').strip().lower()
+            if val in ('inhouse', 'in_house'):
+                mutable_data['nutritionist_type'] = 'inhouse'
+            else:
+                mutable_data['nutritionist_type'] = 'expert'
 
         # Sanitize string booleans from FormData
         for b_field in ['is_online_available', 'is_offline_available', 'offline_payment_required']:
@@ -398,8 +403,8 @@ class RegisterSerializer(serializers.ModelSerializer):
         role = data.get('role', 'user')
         if role == 'nutritionist':
             is_offline = data.get('is_offline_available', False)
-            offline_loc = data.get('offline_location', '')
-            if is_offline and (not offline_loc or len(str(offline_loc).strip()) < 5):
+            offline_loc = str(data.get('offline_location', '') or '').strip()
+            if is_offline and offline_loc.lower() != 'not available' and len(offline_loc) < 5:
                 raise serializers.ValidationError({
                     "offline_location": "Please provide a valid clinic/practice address (min 5 characters) for offline consultations."
                 })
@@ -407,11 +412,13 @@ class RegisterSerializer(serializers.ModelSerializer):
         return data
 
     def create(self, validated_data):
-        # Extract nutritionist extra fields if present
-        nutritionist_type = validated_data.pop('nutritionist_type', 'inhouse')
+        # Extract nutritionist extra fields if present (default public registrations to 'expert')
+        nutritionist_type = validated_data.pop('nutritionist_type', 'expert')
         if nutritionist_type not in ('inhouse', 'expert'):
-            nutritionist_type = 'inhouse'
+            nutritionist_type = 'expert'
 
+        city = validated_data.pop('city', '')
+        state = validated_data.pop('state', '')
         is_online_available = validated_data.pop('is_online_available', True)
         is_offline_available = validated_data.pop('is_offline_available', False)
         offline_location = validated_data.pop('offline_location', '')
@@ -463,6 +470,10 @@ class RegisterSerializer(serializers.ModelSerializer):
             user_profile, _ = UserProfile.objects.get_or_create(user=user)
             if phone_number:
                 user_profile.mobile_number = phone_number
+            if city:
+                user_profile.city = city
+            if state:
+                user_profile.state = state
             if gender:
                 user_profile.gender = gender
             if date_of_birth:
