@@ -176,31 +176,12 @@ class AppointmentCreateSerializer(serializers.Serializer):
                 f"This slot is reserved for {type_label} appointments."
             )
 
-        # 🔒 IN-HOUSE FLOW (SYSTEM ASSIGNED)
+        # 🔒 IN-HOUSE FLOW (AUTO-ASSIGN ON BOOKING, SUPPORTING MULTIPLE DOCTORS)
         if data["appointment_category"] == "IN_HOUSE":
-            assignment = PatientAssignment.objects.select_related(
-                "nutritionist", "nutritionist__nutritionist_profile"
-            ).filter(
+            PatientAssignment.objects.get_or_create(
                 patient=user,
-                nutritionist__nutritionist_profile__nutritionist_type=NutritionistProfile.NutritionistType.INHOUSE
-            ).first()
-
-            if not assignment:
-                assignment = PatientAssignment.objects.select_related(
-                    "nutritionist", "nutritionist__nutritionist_profile"
-                ).filter(patient=user).exclude(
-                    nutritionist__nutritionist_profile__nutritionist_type=NutritionistProfile.NutritionistType.EXPERT
-                ).first()
-
-            if not assignment:
-                # Automatically assign the slot's nutritionist to the patient
-                assignment = PatientAssignment.objects.create(
-                    patient=user,
-                    nutritionist=slot.nutritionist
-                )
-            elif slot.nutritionist_id != assignment.nutritionist_id:
-                assignment.nutritionist = slot.nutritionist
-                assignment.save(update_fields=["nutritionist"])
+                nutritionist=slot.nutritionist,
+            )
 
             # 🚫 Ignore any expert_id sent from frontend
             data["expert_id"] = None

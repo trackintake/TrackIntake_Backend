@@ -155,6 +155,7 @@ class AssignedPatientsView(generics.ListAPIView):
         data = list(serializer.data)
 
         from .models import NutritionistPackagePurchase
+        from appointments.models import Appointment
         today = timezone.localdate()
         NutritionistPackagePurchase.objects.filter(
             nutritionist=request.user,
@@ -166,6 +167,12 @@ class AssignedPatientsView(generics.ListAPIView):
             nutritionist=request.user,
             payment_status=NutritionistPackagePurchase.PaymentStatus.PAID,
         ).order_by("-created_at")
+
+        appt_patient_ids = set(
+            Appointment.objects.filter(nutritionist=request.user)
+            .exclude(status="CANCELLED")
+            .values_list("patient_id", flat=True)
+        )
 
         pkg_by_patient = {}
         for p in purchases:
@@ -184,9 +191,21 @@ class AssignedPatientsView(generics.ListAPIView):
                 }
 
         for item in data:
-            pkg_info = pkg_by_patient.get(item.get("id"))
+            pid = item.get("id")
+            pkg_info = pkg_by_patient.get(pid)
+            has_pkg = bool(pkg_info)
+            has_appt = pid in appt_patient_ids
             item["active_package"] = pkg_info
-            item["has_purchased_package"] = bool(pkg_info)
+            item["has_purchased_package"] = has_pkg
+            item["has_appointment"] = has_appt
+            if has_pkg and has_appt:
+                item["client_source"] = "BOTH"
+            elif has_pkg:
+                item["client_source"] = "PACKAGE"
+            elif has_appt:
+                item["client_source"] = "APPOINTMENT"
+            else:
+                item["client_source"] = "ASSIGNED"
 
         return Response(data)
 
@@ -1186,28 +1205,57 @@ class MyAssignedNutritionistView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsPatient]
 
     def get(self, request, *args, **kwargs):
-        assignment = (
+        assignments = list(
             PatientAssignment.objects.filter(patient=request.user)
             .select_related("nutritionist", "nutritionist__nutritionist_profile")
             .order_by("-assigned_at", "-id")
-            .first()
         )
-        if not assignment:
+        if not assignments:
             return Response(
                 {'error': 'You have not been assigned a nutritionist yet.'},
                 status=status.HTTP_404_NOT_FOUND
             )
-        serializer = UserSerializer1(assignment.nutritionist)
-        data = dict(serializer.data)
         from .utils import is_inhouse_nutritionist
-        if is_inhouse_nutritionist(assignment.nutritionist):
-            data["full_name"] = "Clinical Nutritionist"
-            data["email"] = ""
-            data["mobile_number"] = ""
-            data["is_inhouse_masked"] = True
-        else:
-            data["is_inhouse_masked"] = False
-        return Response(data, status=status.HTTP_200_OK)
+        from .models import NutritionistPackagePurchase
+        from appointments.models import Appointment
+
+        pkg_nutri_ids = set(
+            NutritionistPackagePurchase.objects.filter(
+                patient=request.user,
+                payment_status=NutritionistPackagePurchase.PaymentStatus.PAID,
+            ).values_list("nutritionist_id", flat=True)
+        )
+        appt_nutri_ids = set(
+            Appointment.objects.filter(patient=request.user)
+            .exclude(status="CANCELLED")
+            .values_list("nutritionist_id", flat=True)
+        )
+
+        def serialize_nutri(nutri_user):
+            d = dict(UserSerializer1(nutri_user).data)
+            if is_inhouse_nutritionist(nutri_user):
+                d["full_name"] = "Clinical Nutritionist"
+                d["email"] = ""
+                d["mobile_number"] = ""
+                d["is_inhouse_masked"] = True
+            else:
+                d["is_inhouse_masked"] = False
+            in_pkg = nutri_user.id in pkg_nutri_ids
+            in_appt = nutri_user.id in appt_nutri_ids
+            if in_pkg and in_appt:
+                d["relationship"] = "Care Package & Appointment"
+            elif in_pkg:
+                d["relationship"] = "Care Package"
+            elif in_appt:
+                d["relationship"] = "Appointment"
+            else:
+                d["relationship"] = "Assigned Care Team"
+            return d
+
+        nutritionists_list = [serialize_nutri(a.nutritionist) for a in assignments if a.nutritionist]
+        primary_data = dict(nutritionists_list[0])
+        primary_data["nutritionists"] = nutritionists_list
+        return Response(primary_data, status=status.HTTP_200_OK)
 
 
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser

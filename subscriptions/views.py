@@ -854,6 +854,15 @@ class BillingHistoryView(APIView):
             .order_by("-created_at")
         )
         from nutritionist.utils import get_patient_facing_nutritionist_name
+        from nutritionist.models import NutritionistPackagePurchase
+        from django.utils import timezone as _tz
+        today = _tz.localdate()
+
+        NutritionistPackagePurchase.objects.filter(
+            patient=request.user,
+            status=NutritionistPackagePurchase.Status.ACTIVE,
+            end_date__lt=today,
+        ).update(status=NutritionistPackagePurchase.Status.EXPIRED)
 
         data = []
         for p in payments:
@@ -869,8 +878,16 @@ class BillingHistoryView(APIView):
                 nutri_label = get_patient_facing_nutritionist_name(pkg_pur.nutritionist)
                 plan_name = f"{pkg_pur.package_title} ({nutri_label})"
                 plan_type = "package"
+                rem_days = max(0, (pkg_pur.end_date - today).days) if pkg_pur.end_date and pkg_pur.end_date >= today else 0
+                pkg_status = pkg_pur.status
+                if pkg_pur.end_date and pkg_pur.end_date < today and pkg_pur.payment_status == NutritionistPackagePurchase.PaymentStatus.PAID:
+                    pkg_status = NutritionistPackagePurchase.Status.EXPIRED
                 extra["nutritionist_name"] = nutri_label
                 extra["duration_days"] = pkg_pur.package_duration_days
+                extra["start_date"] = str(pkg_pur.start_date) if pkg_pur.start_date else None
+                extra["end_date"] = str(pkg_pur.end_date) if pkg_pur.end_date else None
+                extra["remaining_days"] = rem_days
+                extra["package_status"] = pkg_status
             elif is_package:
                 plan_name = "Nutritionist Care Package"
                 plan_type = "package"

@@ -65,11 +65,27 @@ def complete_package_purchase(purchase, razorpay_payment_id=None):
         else:
             pay_qs.update(status="success")
 
-        # Transfer PatientAssignment to this nutritionist
+        # Assign/update PatientAssignment for this nutritionist.
+        # Preserve other assignments that have active packages or appointments (multi-nutritionist support),
+        # while cleaning up only stale/empty default assignments with no appointments or paid packages.
+        from appointments.models import Appointment
+        active_appt_nutri_ids = set(
+            Appointment.objects.filter(patient=locked.patient)
+            .exclude(status="CANCELLED")
+            .values_list("nutritionist_id", flat=True)
+        )
+        active_pkg_nutri_ids = set(
+            NutritionistPackagePurchase.objects.filter(
+                patient=locked.patient,
+                payment_status=NutritionistPackagePurchase.PaymentStatus.PAID,
+                status=NutritionistPackagePurchase.Status.ACTIVE,
+            ).values_list("nutritionist_id", flat=True)
+        )
+        keep_ids = active_appt_nutri_ids | active_pkg_nutri_ids | {locked.nutritionist_id}
         PatientAssignment.objects.filter(
             patient=locked.patient
         ).exclude(
-            nutritionist=locked.nutritionist
+            nutritionist_id__in=keep_ids
         ).delete()
 
         PatientAssignment.objects.update_or_create(
