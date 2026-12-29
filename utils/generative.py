@@ -137,6 +137,7 @@ def generate_ai_plan_for_patient(profile_dict, report_dict, targets_dict):
         fats_g = round(float(targets_dict.get("fats_g") or macros.get("fats_g") or 50))
         sugar_g = round(float(targets_dict.get("sugar_g") or macros.get("sugar_g") or 25))
         fiber_g = round(float(targets_dict.get("fiber_g") or macros.get("fiber_g") or 28))
+        sodium_mg = round(float(targets_dict.get("sodium_mg") or macros.get("sodium_mg") or 2300))
 
         # Caloric budget breakdown for meals
         early_cals = round(rec_cals * 0.05)
@@ -166,6 +167,7 @@ MANDATORY DAILY TARGETS:
 - Target Daily Fats: {fats_g}g
 - Target Daily Sugar (MAX): {sugar_g}g
 - Target Daily Fiber: {fiber_g}g
+- Target Daily Sodium (MAX): {sodium_mg}mg
 
 SUGGESTED DAILY CALORIC BUDGET DISTRIBUTION:
 - Early-Morning: ~{early_cals} kcal (warm herbal tea, soaked nuts/seeds, water)
