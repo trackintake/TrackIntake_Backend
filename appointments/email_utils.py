@@ -63,8 +63,9 @@ def send_booking_confirmation_emails(appointment):
 
     # 1. Email to Patient
     if patient and patient.email:
+        from nutritionist.utils import get_patient_facing_nutritionist_name
         patient_name = patient.full_name or patient.email
-        nutri_name = nutritionist.full_name or nutritionist.email
+        nutri_name = get_patient_facing_nutritionist_name(nutritionist)
         subject_patient = f"🎉 Consultation Confirmed with {nutri_name} on {date_str}"
         
         mode_section = f"""

@@ -41,9 +41,21 @@ class DietRecommendationSerializer(serializers.ModelSerializer):
     # `read_only=True` means this field is for output only.
     user_full_name = serializers.CharField(source='user.full_name', read_only=True)
     
-    # This does the same for the `reviewed_by` field.
-    # We add `allow_null=True` as a safety measure, since `reviewed_by` can be null.
-    reviewer_full_name = serializers.CharField(source='reviewed_by.full_name', read_only=True, allow_null=True)
+    # Masked patient-facing nutritionist name (In-House -> "Clinical Nutritionist")
+    reviewer_full_name = serializers.SerializerMethodField()
+    reviewer_is_inhouse_masked = serializers.SerializerMethodField()
+
+    def get_reviewer_full_name(self, obj):
+        if not obj.reviewed_by:
+            return None
+        from nutritionist.utils import get_patient_facing_nutritionist_name
+        return get_patient_facing_nutritionist_name(obj.reviewed_by)
+
+    def get_reviewer_is_inhouse_masked(self, obj):
+        if not obj.reviewed_by:
+            return False
+        from nutritionist.utils import is_inhouse_nutritionist
+        return is_inhouse_nutritionist(obj.reviewed_by)
 
     class Meta:
         model = DietRecommendation
@@ -60,6 +72,7 @@ class DietRecommendationSerializer(serializers.ModelSerializer):
             'nutritionist_comment',
             'reviewed_by', # This will be the nutritionist's ID
             'reviewer_full_name',
+            'reviewer_is_inhouse_masked',
             'created_at',
             'updated_at',
         ]

@@ -149,6 +149,66 @@ class AssignedPatientsView(generics.ListAPIView):
         ).values_list('patient_id', flat=True)
         return User.objects.filter(id__in=assigned_patient_ids).select_related('userprofile', 'nutritionist_profile').order_by('-id')
 
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        serializer = self.get_serializer(queryset, many=True)
+        data = list(serializer.data)
+
+        from .models import NutritionistPackagePurchase
+        from appointments.models import Appointment
+        today = timezone.localdate()
+        NutritionistPackagePurchase.objects.filter(
+            nutritionist=request.user,
+            status=NutritionistPackagePurchase.Status.ACTIVE,
+            end_date__lt=today,
+        ).update(status=NutritionistPackagePurchase.Status.EXPIRED)
+
+        purchases = NutritionistPackagePurchase.objects.filter(
+            nutritionist=request.user,
+            payment_status=NutritionistPackagePurchase.PaymentStatus.PAID,
+        ).order_by("-created_at")
+
+        appt_patient_ids = set(
+            Appointment.objects.filter(nutritionist=request.user)
+            .exclude(status="CANCELLED")
+            .values_list("patient_id", flat=True)
+        )
+
+        pkg_by_patient = {}
+        for p in purchases:
+            if p.patient_id not in pkg_by_patient:
+                rem_days = max(0, (p.end_date - today).days) if p.end_date and p.end_date >= today else 0
+                pkg_by_patient[p.patient_id] = {
+                    "id": p.id,
+                    "package_id": p.package_id,
+                    "package_title": p.package_title,
+                    "amount": float(p.amount or 0),
+                    "duration_days": p.package_duration_days,
+                    "status": p.status,
+                    "start_date": str(p.start_date) if p.start_date else None,
+                    "end_date": str(p.end_date) if p.end_date else None,
+                    "remaining_days": rem_days,
+                }
+
+        for item in data:
+            pid = item.get("id")
+            pkg_info = pkg_by_patient.get(pid)
+            has_pkg = bool(pkg_info)
+            has_appt = pid in appt_patient_ids
+            item["active_package"] = pkg_info
+            item["has_purchased_package"] = has_pkg
+            item["has_appointment"] = has_appt
+            if has_pkg and has_appt:
+                item["client_source"] = "BOTH"
+            elif has_pkg:
+                item["client_source"] = "PACKAGE"
+            elif has_appt:
+                item["client_source"] = "APPOINTMENT"
+            else:
+                item["client_source"] = "ASSIGNED"
+
+        return Response(data)
+
 
 class NutritionistCreatePatientView(generics.GenericAPIView):
     serializer_class = CreatePatientSerializer
@@ -280,13 +340,21 @@ class PatientProfileDetailView(APIView):
         class Meta:
             model = UserProfile
             fields = [
-                'email', 'full_name', 'date_of_birth', 'gender', 'occupation',
+                'email', 'full_name', 'mobile_number', 'date_of_birth', 'gender', 'occupation',
                 'height_cm', 'weight_kg', 'bmi', 'activity_level', 'goal',
                 'diet_type', 'allergies', 'is_diabetic', 'is_hypertensive',
                 'has_heart_condition', 'has_thyroid_disorder', 'has_arthritis',
                 'has_gastric_issues', 'other_chronic_condition', 'family_history'
             ]
             read_only_fields = ['email', 'full_name', 'bmi']
+
+        def to_representation(self, instance):
+            ret = super().to_representation(instance)
+            if not ret.get('mobile_number'):
+                user_phone = getattr(instance.user, 'phone_number', None)
+                if user_phone:
+                    ret['mobile_number'] = user_phone
+            return ret
 
         def to_internal_value(self, data):
             if hasattr(data, 'copy'):
@@ -331,7 +399,13 @@ class PatientProfileDetailView(APIView):
                 elif 'maintain' in goal_val or 'maintenance' in goal_val or 'keep' in goal_val:
                     mutable_data['goal'] = 'Maintain Weight'
                 else:
-                    for valid_choice in ['Lose Weight', 'Maintain Weight', 'Gain Weight']:
+                    for valid_choice in [
+                        'Maintain Weight', 'Lose Weight', 'Gain Weight',
+                        'Control Blood Sugar', 'Control Blood Pressure',
+                        'Improve Heart Health', 'Thyroid & Hormonal Balance',
+                        'Improve Gut & Digestion', 'PCOS / PCOD Management',
+                        'General Wellness',
+                    ]:
                         if goal_val == valid_choice.lower():
                             mutable_data['goal'] = valid_choice
                             break
@@ -1131,19 +1205,57 @@ class MyAssignedNutritionistView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsPatient]
 
     def get(self, request, *args, **kwargs):
-        assignment = (
+        assignments = list(
             PatientAssignment.objects.filter(patient=request.user)
-            .select_related("nutritionist")
+            .select_related("nutritionist", "nutritionist__nutritionist_profile")
             .order_by("-assigned_at", "-id")
-            .first()
         )
-        if not assignment:
+        if not assignments:
             return Response(
                 {'error': 'You have not been assigned a nutritionist yet.'},
                 status=status.HTTP_404_NOT_FOUND
             )
-        serializer = UserSerializer1(assignment.nutritionist)
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        from .utils import is_inhouse_nutritionist
+        from .models import NutritionistPackagePurchase
+        from appointments.models import Appointment
+
+        pkg_nutri_ids = set(
+            NutritionistPackagePurchase.objects.filter(
+                patient=request.user,
+                payment_status=NutritionistPackagePurchase.PaymentStatus.PAID,
+            ).values_list("nutritionist_id", flat=True)
+        )
+        appt_nutri_ids = set(
+            Appointment.objects.filter(patient=request.user)
+            .exclude(status="CANCELLED")
+            .values_list("nutritionist_id", flat=True)
+        )
+
+        def serialize_nutri(nutri_user):
+            d = dict(UserSerializer1(nutri_user).data)
+            if is_inhouse_nutritionist(nutri_user):
+                d["full_name"] = "Clinical Nutritionist"
+                d["email"] = ""
+                d["mobile_number"] = ""
+                d["is_inhouse_masked"] = True
+            else:
+                d["is_inhouse_masked"] = False
+            in_pkg = nutri_user.id in pkg_nutri_ids
+            in_appt = nutri_user.id in appt_nutri_ids
+            if in_pkg and in_appt:
+                d["relationship"] = "Care Package & Appointment"
+            elif in_pkg:
+                d["relationship"] = "Care Package"
+            elif in_appt:
+                d["relationship"] = "Appointment"
+            else:
+                d["relationship"] = "Assigned Care Team"
+            return d
+
+        nutritionists_list = [serialize_nutri(a.nutritionist) for a in assignments if a.nutritionist]
+        primary_data = dict(nutritionists_list[0])
+        primary_data["nutritionists"] = nutritionists_list
+        return Response(primary_data, status=status.HTTP_200_OK)
 
 
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser

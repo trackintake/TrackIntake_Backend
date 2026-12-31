@@ -309,40 +309,66 @@ from .email_utils import send_cancellation_emails, send_reschedule_emails
 # ─────────────────────────────────────────────
 class ExpertNutritionistListView(APIView):
     permission_classes = [IsAuthenticated]
+    include_all = False
 
     def get(self, request):
-        experts = User.objects.filter(
-            role="nutritionist",
-            nutritionist_profile__nutritionist_type=NutritionistProfile.NutritionistType.EXPERT
-        ).select_related("nutritionist_profile", "userprofile")
-        
+        show_all = self.include_all or str(request.query_params.get("include_all", "")).lower() in ("1", "true", "yes")
+        experts = User.objects.filter(role="nutritionist", is_active=True).select_related(
+            "nutritionist_profile", "userprofile"
+        )
+        if not show_all:
+            experts = experts.filter(
+                nutritionist_profile__nutritionist_type=NutritionistProfile.NutritionistType.EXPERT
+            )
+
         from user.serializers import sanitize_json_string_list
+        from nutritionist.models import get_effective_consultation_prices
+        from nutritionist.utils import is_inhouse_nutritionist
+
+        today = localdate()
+        now_time = timezone.localtime().time()
+        slot_counts = dict(
+            AvailabilitySlot.objects.filter(
+                is_booked=False,
+            )
+            .filter(Q(date__gt=today) | Q(date=today, start_time__gt=now_time))
+            .values("nutritionist_id")
+            .annotate(cnt=Count("id"))
+            .values_list("nutritionist_id", "cnt")
+        )
 
         data = []
         for u in experts:
             profile = getattr(u, "nutritionist_profile", None)
             user_prof = getattr(u, "userprofile", None)
             photo_url = profile.profile_photo.url if profile and profile.profile_photo else None
+            masked = is_inhouse_nutritionist(u)
+            eff_online, eff_offline = get_effective_consultation_prices(profile)
+            nutri_type = (getattr(profile, "nutritionist_type", "") or "expert").lower()
+
             data.append({
                 "id": u.id,
-                "name": u.full_name or u.username,
-                "email": u.email,
-                "city": user_prof.city if user_prof and user_prof.city else "",
-                "state": user_prof.state if user_prof and user_prof.state else "",
+                "name": "Clinical Nutritionist" if masked else (u.full_name or u.username),
+                "email": "" if masked else u.email,
+                "city": "" if masked else (user_prof.city if user_prof and user_prof.city else ""),
+                "state": "" if masked else (user_prof.state if user_prof and user_prof.state else ""),
+                "is_inhouse_masked": masked,
+                "nutritionist_type": nutri_type,
                 "professional_title": profile.professional_title if profile else "Clinical Nutritionist",
                 "qualification": profile.qualification if profile else "",
-                "years_of_experience": profile.years_of_experience if profile else 0,
+                "years_of_experience": (profile.years_of_experience or 0) if profile else 0,
                 "professional_bio": profile.professional_bio if profile else "",
-                "current_organization": profile.current_organization if profile else "",
+                "current_organization": "TrackIntake Care Team" if masked else (profile.current_organization if profile else ""),
                 "profile_photo": photo_url,
                 "specializations": sanitize_json_string_list(profile.specializations) if profile else [],
                 "languages_spoken": sanitize_json_string_list(profile.languages_spoken) if profile else [],
                 "is_online_available": profile.is_online_available if profile else True,
                 "is_offline_available": profile.is_offline_available if profile else False,
-                "online_price": float(profile.online_price or 0.0) if profile else 0.0,
-                "offline_price": float(profile.offline_price or 0.0) if profile else 0.0,
+                "online_price": float(eff_online),
+                "offline_price": float(eff_offline),
                 "offline_payment_required": profile.offline_payment_required if profile else True,
                 "offline_location": profile.offline_location if profile else "",
+                "upcoming_slots_count": slot_counts.get(u.id, 0),
             })
         return Response(data)
 
@@ -401,13 +427,17 @@ class MyInHouseNutritionistView(APIView):
         from user.serializers import sanitize_json_string_list
         photo_url = profile.profile_photo.url if profile and profile.profile_photo else None
 
+        from nutritionist.utils import get_patient_facing_nutritionist_name, is_inhouse_nutritionist
+        masked_inhouse = is_inhouse_nutritionist(nutri)
         return Response({
             "assigned": True,
             "nutritionist_id": nutri.id,
-            "nutritionist_name": nutri.full_name or nutri.email,
-            "nutritionist_email": nutri.email,
-            "city": user_prof.city if user_prof and user_prof.city else "",
-            "state": user_prof.state if user_prof and user_prof.state else "",
+            "nutritionist_name": get_patient_facing_nutritionist_name(nutri),
+            "nutritionist_email": "" if masked_inhouse else nutri.email,
+            "nutritionist_type": getattr(profile, "nutritionist_type", "inhouse") if profile else "inhouse",
+            "is_inhouse_masked": masked_inhouse,
+            "city": "" if masked_inhouse else (user_prof.city if user_prof and user_prof.city else ""),
+            "state": "" if masked_inhouse else (user_prof.state if user_prof and user_prof.state else ""),
             "professional_title": profile.professional_title if profile else "Clinical Nutritionist",
             "qualification": profile.qualification if profile else "",
             "years_of_experience": profile.years_of_experience if profile else 0,
@@ -897,8 +927,9 @@ class RescheduleAppointmentView(APIView):
                         (datetime.combine(new_slot.date, new_slot.end_time) -
                          datetime.combine(new_slot.date, new_slot.start_time)).total_seconds() / 60
                     )
+                    from nutritionist.utils import get_patient_facing_nutritionist_name
                     patient_name = appointment.patient.full_name or appointment.patient.email
-                    nutri_name = appointment.nutritionist.full_name or appointment.nutritionist.email
+                    nutri_name = get_patient_facing_nutritionist_name(appointment.nutritionist)
                     zoom_resp = create_zoom_meeting(
                         topic=f"Consultation: {patient_name} with {nutri_name}",
                         start_time_str=new_slot_start.isoformat(),
@@ -1046,7 +1077,12 @@ class NutritionistPayoutsView(APIView):
             qs = qs.filter(date_q)
 
         # Financial summary aggregation
-        from nutritionist.models import InHousePricingConfig, NutritionistProfile
+        from nutritionist.models import (
+            InHousePricingConfig,
+            NutritionistPackagePurchase,
+            NutritionistProfile,
+            get_effective_package_commission,
+        )
         _cfg = InHousePricingConfig.objects.first()
         _prof = NutritionistProfile.objects.filter(user=user).first()
         if _prof and _prof.custom_commission_percent is not None:
@@ -1056,6 +1092,9 @@ class NutritionistPayoutsView(APIView):
         else:
             platform_commission_percent = float(_cfg.platform_commission_percent) if _cfg and _cfg.platform_commission_percent is not None else 5.0
 
+        package_commission_rate = get_effective_package_commission(_prof, _cfg)
+        source_filter = (request.query_params.get("source") or "ALL").upper()
+
         all_nutri_appts = Appointment.objects.filter(
             nutritionist=user
         ).filter(
@@ -1064,46 +1103,121 @@ class NutritionistPayoutsView(APIView):
         if date_q:
             all_nutri_appts = all_nutri_appts.filter(date_q)
 
-        gross_bookings_total = float(all_nutri_appts.filter(
+        appt_gross = float(all_nutri_appts.filter(
             payout_status__in=["PAID", "PENDING"]
         ).aggregate(total=Sum("fee_amount"))["total"] or 0.0)
 
-        total_earned = float(all_nutri_appts.filter(
+        appt_earned = float(all_nutri_appts.filter(
             payout_status__in=["PAID", "PENDING"]
         ).aggregate(total=Sum("payout_amount"))["total"] or 0.0)
 
-        # In case legacy appointments had payout_amount equal to fee_amount, adjust total_earned & commission
-        platform_commission_total = float(all_nutri_appts.filter(
+        appt_commission = float(all_nutri_appts.filter(
             payout_status__in=["PAID", "PENDING"]
         ).aggregate(total=Sum("commission_amount"))["total"] or 0.0)
 
-        if platform_commission_total <= 0 and gross_bookings_total > 0:
-            platform_commission_total = round(gross_bookings_total * (platform_commission_percent / 100.0), 2)
-            if total_earned >= gross_bookings_total:
-                total_earned = max(0.0, gross_bookings_total - platform_commission_total)
+        if appt_commission <= 0 and appt_gross > 0:
+            appt_commission = round(appt_gross * (platform_commission_percent / 100.0), 2)
+            if appt_earned >= appt_gross:
+                appt_earned = max(0.0, appt_gross - appt_commission)
 
-        pending_payout = float(all_nutri_appts.filter(
+        appt_pending = float(all_nutri_appts.filter(
             payout_status="PENDING"
         ).aggregate(total=Sum("payout_amount"))["total"] or 0.0)
 
-        completed_payout = float(all_nutri_appts.filter(
+        appt_completed = float(all_nutri_appts.filter(
             payout_status="PAID"
         ).aggregate(total=Sum("payout_amount"))["total"] or 0.0)
 
         total_bookings = all_nutri_appts.count()
 
-        serializer = NutritionistPayoutSerializer(qs, many=True)
+        # Care Package purchases for this nutritionist
+        pkg_base_qs = NutritionistPackagePurchase.objects.filter(
+            nutritionist=user,
+            payment_status=NutritionistPackagePurchase.PaymentStatus.PAID,
+        ).select_related("patient", "package").order_by("-created_at")
+
+        pkg_date_q = Q()
+        if start_date and end_date:
+            pkg_date_q = Q(created_at__date__range=(start_date, end_date))
+        elif start_date:
+            pkg_date_q = Q(created_at__date__gte=start_date)
+        elif end_date:
+            pkg_date_q = Q(created_at__date__lte=end_date)
+        elif date_single:
+            pkg_date_q = Q(created_at__date=date_single)
+
+        if pkg_date_q:
+            pkg_base_qs = pkg_base_qs.filter(pkg_date_q)
+
+        pkg_gross = float(pkg_base_qs.filter(payout_status__in=["PAID", "PENDING"]).aggregate(total=Sum("amount"))["total"] or 0.0)
+        pkg_earned = float(pkg_base_qs.filter(payout_status__in=["PAID", "PENDING"]).aggregate(total=Sum("payout_amount"))["total"] or 0.0)
+        pkg_commission = float(pkg_base_qs.filter(payout_status__in=["PAID", "PENDING"]).aggregate(total=Sum("commission_amount"))["total"] or 0.0)
+        pkg_pending = float(pkg_base_qs.filter(payout_status="PENDING").aggregate(total=Sum("payout_amount"))["total"] or 0.0)
+        pkg_completed = float(pkg_base_qs.filter(payout_status="PAID").aggregate(total=Sum("payout_amount"))["total"] or 0.0)
+        total_packages_sold = pkg_base_qs.count()
+
+        pkg_list_qs = pkg_base_qs
+        if search:
+            pkg_list_qs = pkg_list_qs.filter(
+                Q(patient__full_name__icontains=search) |
+                Q(patient__email__icontains=search) |
+                Q(package_title__icontains=search) |
+                Q(id__icontains=search)
+            )
+        if payout_status and payout_status != "ALL":
+            pkg_list_qs = pkg_list_qs.filter(payout_status=payout_status)
+
+        combined_payouts = []
+        if source_filter in ("ALL", "APPOINTMENT"):
+            serializer = NutritionistPayoutSerializer(qs, many=True)
+            for item in serializer.data:
+                row = dict(item)
+                row["source_type"] = "APPOINTMENT"
+                combined_payouts.append(row)
+
+        if source_filter in ("ALL", "PACKAGE"):
+            for pur in pkg_list_qs:
+                combined_payouts.append({
+                    "id": f"pkg_{pur.id}",
+                    "raw_id": pur.id,
+                    "source_type": "PACKAGE",
+                    "package_title": pur.package_title,
+                    "package_duration_days": pur.package_duration_days,
+                    "slot_date": str(pur.start_date) if pur.start_date else (pur.created_at.date().isoformat() if pur.created_at else None),
+                    "slot_start_time": None,
+                    "slot_end_time": None,
+                    "appointment_type": "PACKAGE",
+                    "appointment_category": "PACKAGE",
+                    "status": pur.status,
+                    "patient_name": (pur.patient.full_name or pur.patient.email) if pur.patient else "Patient",
+                    "patient_email": pur.patient.email if pur.patient else "",
+                    "fee_amount": float(pur.amount or 0),
+                    "commission_rate": float(pur.commission_rate or package_commission_rate),
+                    "commission_amount": float(pur.commission_amount or 0),
+                    "payout_amount": float(pur.payout_amount or 0),
+                    "payout_status": pur.payout_status,
+                    "payout_transaction_ref": pur.payout_transaction_ref or "",
+                    "payout_marked_at": pur.payout_marked_at.isoformat() if pur.payout_marked_at else None,
+                    "created_at": pur.created_at.isoformat() if pur.created_at else None,
+                })
+
+        combined_payouts.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+
         return Response({
             "summary": {
-                "total_earned": float(total_earned),
-                "gross_bookings_total": float(gross_bookings_total),
-                "platform_commission_total": float(platform_commission_total),
+                "total_earned": round(appt_earned + pkg_earned, 2),
+                "gross_bookings_total": round(appt_gross + pkg_gross, 2),
+                "platform_commission_total": round(appt_commission + pkg_commission, 2),
                 "commission_rate": float(platform_commission_percent),
-                "pending_payout": float(pending_payout),
-                "completed_payout": float(completed_payout),
+                "package_commission_rate": float(package_commission_rate),
+                "pending_payout": round(appt_pending + pkg_pending, 2),
+                "completed_payout": round(appt_completed + pkg_completed, 2),
+                "appointments_earned": round(appt_earned, 2),
+                "packages_earned": round(pkg_earned, 2),
                 "total_bookings": total_bookings,
+                "total_packages_sold": total_packages_sold,
             },
-            "payouts": serializer.data,
+            "payouts": combined_payouts,
         })
 
 
@@ -1528,8 +1642,9 @@ class ConfirmQuotedPaymentView(APIView):
                     if end_time:
                         duration = int((datetime.combine(s_date, end_time) - datetime.combine(s_date, st_time)).total_seconds() / 60)
 
+                    from nutritionist.utils import get_patient_facing_nutritionist_name
                     patient_name = getattr(appointment.patient, "full_name", "") or getattr(appointment.patient, "email", "Patient")
-                    nutritionist_name = getattr(appointment.nutritionist, "full_name", "") or "Nutritionist"
+                    nutritionist_name = get_patient_facing_nutritionist_name(appointment.nutritionist)
 
                     zoom_response = create_zoom_meeting(
                         topic=f"Consultation: {patient_name} with {nutritionist_name}",

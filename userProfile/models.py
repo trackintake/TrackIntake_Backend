@@ -33,11 +33,13 @@ class UserProfile(models.Model):
         ("Very Active", "Very Active (hard exercise/sports 6-7 days a week)"),
         ("Extra Active", "Extra Active (very hard exercise/physical job)"),
     ], null=True, blank=True)
-    goal = models.CharField(max_length=20, choices=[
-        ("Lose Weight", "Lose Weight"),
-        ("Maintain Weight", "Maintain Weight"),
-        ("Gain Weight", "Gain Weight")
-    ], null=True, blank=True)
+    goal = models.CharField(
+        max_length=100,
+        default="Maintain Weight",
+        null=True,
+        blank=True,
+        help_text="Preset or custom health/fitness goal.",
+    )
 
     # Dietary Preferences and Restrictions
     diet_type = models.CharField(max_length=20, choices=[

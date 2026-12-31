@@ -130,6 +130,7 @@ urlpatterns = [
     path("nutritionist/payouts/", NutritionistPayoutsView.as_view(), name="nutritionist-payouts"),
     path("me/in-house-nutritionist/", MyInHouseNutritionistView.as_view()),
     path("expert-nutritionists/", ExpertNutritionistListView.as_view(), name="expert-nutritionists"),
+    path("nutritionists/", ExpertNutritionistListView.as_view(include_all=True), name="all-nutritionists"),
 
     # Actions: Cancel, Reschedule & Mark Paid
     path("appointments/<int:pk>/cancel/", CancelAppointmentView.as_view(), name="cancel-appointment"),

@@ -145,7 +145,14 @@ class Payment(models.Model):
         null=True,
         blank=True,
     )
-    plan = models.ForeignKey(Plan, on_delete=models.PROTECT)
+    plan = models.ForeignKey(Plan, on_delete=models.PROTECT, null=True, blank=True)
+    package_purchase = models.ForeignKey(
+        "nutritionist.NutritionistPackagePurchase",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="payments",
+    )
     amount = models.PositiveIntegerField()
     payment_type = models.CharField(max_length=50, default="subscription", blank=True, null=True)
     slot_id = models.PositiveIntegerField(null=True, blank=True)

@@ -78,12 +78,40 @@ class UserBasicSerializer(serializers.ModelSerializer):
 
 class MessageSerializer(serializers.ModelSerializer):
     sender_id = serializers.IntegerField(source='sender.id', read_only=True)
-    sender_name = serializers.CharField(source='sender.full_name', read_only=True)
-    sender_email = serializers.EmailField(source='sender.email', read_only=True)
+    sender_name = serializers.SerializerMethodField()
+    sender_email = serializers.SerializerMethodField()
 
     receiver_id = serializers.IntegerField(source='receiver.id', read_only=True)
-    receiver_name = serializers.CharField(source='receiver.full_name', read_only=True)
-    receiver_email = serializers.EmailField(source='receiver.email', read_only=True)
+    receiver_name = serializers.SerializerMethodField()
+    receiver_email = serializers.SerializerMethodField()
+
+    def _mask_for_patient(self, target_user):
+        request = self.context.get('request')
+        viewer_role = getattr(getattr(request, 'user', None), 'role', None) if request else None
+        if viewer_role == 'user' and getattr(target_user, 'role', None) == 'nutritionist':
+            from nutritionist.utils import is_inhouse_nutritionist
+            return is_inhouse_nutritionist(target_user)
+        return False
+
+    def get_sender_name(self, obj):
+        if self._mask_for_patient(obj.sender):
+            return "Clinical Nutritionist"
+        return getattr(obj.sender, 'full_name', '') or getattr(obj.sender, 'email', '')
+
+    def get_sender_email(self, obj):
+        if self._mask_for_patient(obj.sender):
+            return ""
+        return getattr(obj.sender, 'email', '')
+
+    def get_receiver_name(self, obj):
+        if self._mask_for_patient(obj.receiver):
+            return "Clinical Nutritionist"
+        return getattr(obj.receiver, 'full_name', '') or getattr(obj.receiver, 'email', '')
+
+    def get_receiver_email(self, obj):
+        if self._mask_for_patient(obj.receiver):
+            return ""
+        return getattr(obj.receiver, 'email', '')
 
     text = serializers.CharField(
         max_length=10000,

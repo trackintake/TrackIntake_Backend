@@ -703,8 +703,30 @@ class VerifyPaymentView(APIView):
                     "remaining_expert": new_sub.remaining_expert
                 })
 
+        # ✅ 1.5. Nutritionist Care Package purchase
+        if notes.get("type") == "nutritionist_package" or (payment and payment.package_purchase_id):
+            from nutritionist.models import NutritionistPackagePurchase
+            from nutritionist.utils import complete_package_purchase, get_patient_facing_nutritionist_name
+
+            purchase = None
+            if payment and payment.package_purchase_id:
+                purchase = NutritionistPackagePurchase.objects.filter(id=payment.package_purchase_id).first()
+            if not purchase:
+                purchase = NutritionistPackagePurchase.objects.filter(razorpay_order_id=order_id).first()
+            if not purchase:
+                return Response({"error": "Package purchase record not found"}, status=404)
+
+            locked, _ = complete_package_purchase(purchase, razorpay_payment_id=payment_id)
+            return Response({
+                "status": "ok",
+                "type": "nutritionist_package",
+                "purchase_id": locked.id,
+                "package_title": locked.package_title,
+                "nutritionist_name": get_patient_facing_nutritionist_name(locked.nutritionist),
+            })
+
         # ✅ 2. Normal plan payment
-        if payment and payment.user:
+        if payment and payment.user and payment.plan:
             from .services import activate_plan_for_user
             activate_plan_for_user(user=payment.user, plan=payment.plan)
 
@@ -828,17 +850,58 @@ class BillingHistoryView(APIView):
         payments = (
             Payment.objects
             .filter(user=request.user)
-            .select_related("plan")
+            .select_related("plan", "package_purchase", "package_purchase__nutritionist", "package_purchase__nutritionist__nutritionist_profile")
             .order_by("-created_at")
         )
+        from nutritionist.utils import get_patient_facing_nutritionist_name
+        from nutritionist.models import NutritionistPackagePurchase
+        from appointments.models import Appointment
+        from django.db.models import Q
+        from django.utils import timezone as _tz
+        today = _tz.localdate()
+
+        NutritionistPackagePurchase.objects.filter(
+            patient=request.user,
+            status=NutritionistPackagePurchase.Status.ACTIVE,
+            end_date__lt=today,
+        ).update(status=NutritionistPackagePurchase.Status.EXPIRED)
+
         data = []
+        seen_pkg_purchase_ids = set()
+        consult_payments_meta = []
+
         for p in payments:
             ptype = getattr(p, "payment_type", None)
-            is_consult = (ptype == "consultation_fee") or (p.plan and p.amount < p.plan.price)
+            is_package = (ptype == "package") or bool(p.package_purchase_id)
+            is_consult = (not is_package) and (
+                (ptype == "consultation_fee") or (p.plan and p.amount < p.plan.price)
+            )
 
-            if is_consult:
+            extra = {}
+            if is_package and p.package_purchase:
+                pkg_pur = p.package_purchase
+                seen_pkg_purchase_ids.add(pkg_pur.id)
+                nutri_label = get_patient_facing_nutritionist_name(pkg_pur.nutritionist)
+                plan_name = f"{pkg_pur.package_title} ({nutri_label})"
+                plan_type = "package"
+                rem_days = max(0, (pkg_pur.end_date - today).days) if pkg_pur.end_date and pkg_pur.end_date >= today else 0
+                pkg_status = pkg_pur.status
+                if pkg_pur.end_date and pkg_pur.end_date < today and pkg_pur.payment_status == NutritionistPackagePurchase.PaymentStatus.PAID:
+                    pkg_status = NutritionistPackagePurchase.Status.EXPIRED
+                extra["package_id"] = pkg_pur.package_id
+                extra["nutritionist_name"] = nutri_label
+                extra["duration_days"] = pkg_pur.package_duration_days
+                extra["start_date"] = str(pkg_pur.start_date) if pkg_pur.start_date else None
+                extra["end_date"] = str(pkg_pur.end_date) if pkg_pur.end_date else None
+                extra["remaining_days"] = rem_days
+                extra["package_status"] = pkg_status
+            elif is_package:
+                plan_name = "Nutritionist Care Package"
+                plan_type = "package"
+            elif is_consult:
                 plan_name = "Single Consultation Fee"
                 plan_type = "consultation"
+                consult_payments_meta.append((float(p.amount or 0), p.created_at))
             else:
                 plan_name = p.plan.name if p.plan else "N/A"
                 plan_type = p.plan.plan_type if p.plan else "patient"
@@ -847,11 +910,87 @@ class BillingHistoryView(APIView):
                 "id": p.id,
                 "plan_name": plan_name,
                 "plan_type": plan_type,
-                "payment_type": ptype or ("consultation_fee" if is_consult else "subscription"),
+                "payment_type": "package" if is_package else ("consultation_fee" if is_consult else (ptype or "subscription")),
                 "amount": p.amount,
                 "status": p.status,
                 "razorpay_order_id": p.razorpay_order_id,
                 "razorpay_payment_id": p.razorpay_payment_id,
                 "created_at": p.created_at,
+                **extra,
             })
+
+        # Capture any paid/settled NutritionistPackagePurchase without a Payment row
+        extra_purchases = (
+            NutritionistPackagePurchase.objects.filter(
+                patient=request.user,
+                payment_status=NutritionistPackagePurchase.PaymentStatus.PAID,
+            )
+            .exclude(id__in=seen_pkg_purchase_ids)
+            .select_related("nutritionist", "nutritionist__nutritionist_profile")
+        )
+        for pkg_pur in extra_purchases:
+            nutri_label = get_patient_facing_nutritionist_name(pkg_pur.nutritionist)
+            rem_days = max(0, (pkg_pur.end_date - today).days) if pkg_pur.end_date and pkg_pur.end_date >= today else 0
+            pkg_status = pkg_pur.status
+            if pkg_pur.end_date and pkg_pur.end_date < today:
+                pkg_status = NutritionistPackagePurchase.Status.EXPIRED
+            data.append({
+                "id": f"pkg-{pkg_pur.id}",
+                "plan_name": f"{pkg_pur.package_title} ({nutri_label})",
+                "plan_type": "package",
+                "payment_type": "package",
+                "amount": pkg_pur.amount,
+                "status": "success",
+                "razorpay_order_id": pkg_pur.razorpay_order_id,
+                "razorpay_payment_id": pkg_pur.razorpay_payment_id,
+                "created_at": pkg_pur.created_at,
+                "package_id": pkg_pur.package_id,
+                "nutritionist_name": nutri_label,
+                "duration_days": pkg_pur.package_duration_days,
+                "start_date": str(pkg_pur.start_date) if pkg_pur.start_date else None,
+                "end_date": str(pkg_pur.end_date) if pkg_pur.end_date else None,
+                "remaining_days": rem_days,
+                "package_status": pkg_status,
+            })
+
+        # Capture Appointments with fees/paid/free/refund status not already represented by a Payment row
+        appts = (
+            Appointment.objects.filter(patient=request.user)
+            .filter(Q(fee_amount__gt=0) | Q(payment_status__in=["PAID", "PENDING_REFUND", "REFUNDED", "FREE"]))
+            .select_related("nutritionist", "nutritionist__nutritionist_profile")
+            .order_by("-created_at")
+        )
+        for a in appts:
+            amt = float(a.fee_amount or 0)
+            already_in_payments = any(
+                abs(p_amt - amt) < 0.01 and abs((a.created_at - p_dt).total_seconds()) < 180
+                for p_amt, p_dt in consult_payments_meta
+                if p_dt and a.created_at
+            )
+            if already_in_payments:
+                continue
+            nutri_label = get_patient_facing_nutritionist_name(a.nutritionist)
+            mode_label = "Virtual Zoom" if a.appointment_type == "VIRTUAL" else "In-Clinic"
+            if a.payment_status in ("PAID", "FREE"):
+                row_status = "success"
+            elif a.payment_status == "REFUNDED":
+                row_status = "refunded"
+            else:
+                row_status = "pending"
+            data.append({
+                "id": f"appt-{a.id}",
+                "plan_name": f"{mode_label} Consultation ({nutri_label})",
+                "plan_type": "consultation",
+                "payment_type": "consultation_fee",
+                "amount": a.fee_amount,
+                "status": row_status,
+                "razorpay_order_id": None,
+                "razorpay_payment_id": "Free with Plan" if a.payment_status == "FREE" else f"APPT-{a.id}",
+                "created_at": a.created_at,
+                "nutritionist_name": nutri_label,
+                "slot_date": str(a.slot_date) if a.slot_date else None,
+                "appointment_status": a.status,
+            })
+
+        data.sort(key=lambda item: item["created_at"].timestamp() if item.get("created_at") else 0, reverse=True)
         return Response(data)

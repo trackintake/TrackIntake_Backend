@@ -131,13 +131,29 @@ except Exception as e: raise RuntimeError(f"FATAL: Failed to load food file {FOO
 # ⭐️ Helper Functions
 # =============================================================================
 def calculate_daily_needs(user_report):
-    age = user_report.get('Age', 30); weight = user_report.get('Weight (kg)', 70); height = user_report.get('Height (cm)', 170); gender = user_report.get('Gender', 'Male').lower(); activity = user_report.get('Activity Level', 'Sedentary').lower()
-    if gender == 'male': bmr = 10 * weight + 6.25 * height - 5 * age + 5
-    else: bmr = 10 * weight + 6.25 * height - 5 * age - 161
-    multipliers = {'sedentary': 1.2, 'lightly active': 1.375, 'moderately active': 1.55, 'very active': 1.725}
-    multiplier = multipliers.get(activity.replace(" ", ""), 1.2)
-    target_calories = bmr * multiplier
-    return {'calories': target_calories, 'protein': (target_calories * 0.30) / 4, 'carbs': (target_calories * 0.40) / 4, 'fats': (target_calories * 0.30) / 9}
+    from utils.utils import calculate_target_nutrients
+    age = user_report.get('Age', 30)
+    weight = user_report.get('Weight (kg)', 70)
+    height = user_report.get('Height (cm)', 170)
+    gender = user_report.get('Gender', 'Male')
+    activity = user_report.get('Activity Level', 'Sedentary')
+    goal = user_report.get('Goal', 'Maintain Weight')
+    from datetime import date
+    approx_dob = date(date.today().year - int(age or 30), 1, 1)
+    targets = calculate_target_nutrients({
+        'date_of_birth': approx_dob,
+        'weight_kg': weight,
+        'height_cm': height,
+        'gender': gender,
+        'activity_level': activity,
+        'goal': goal,
+    })
+    return {
+        'calories': targets['recommended_calories'],
+        'protein': targets['protein_g'],
+        'carbs': targets['carbs_g'],
+        'fats': targets['fats_g'],
+    }
 
 def is_in_category(food_categories_str, target_category):
     if pd.isna(food_categories_str): return False

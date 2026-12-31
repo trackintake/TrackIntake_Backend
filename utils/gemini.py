@@ -590,7 +590,14 @@ def suggest_foods_gemini(remaining_nutrients: dict, user_profile, meal_type: str
     state = getattr(user_profile, "state",       "") or ""
     city = getattr(user_profile, "city",        "") or ""
     allergies = getattr(user_profile, "allergies",   "None") or "None"
+    goal = getattr(user_profile, "goal", "Maintain Weight") or "Maintain Weight"
     is_diabetic = bool(getattr(user_profile, "is_diabetic", False))
+    is_hypertensive = bool(getattr(user_profile, "is_hypertensive", False))
+    has_heart = bool(getattr(user_profile, "has_heart_condition", False))
+    has_thyroid = bool(getattr(user_profile, "has_thyroid_disorder", False))
+    has_arthritis = bool(getattr(user_profile, "has_arthritis", False))
+    has_gastric = bool(getattr(user_profile, "has_gastric_issues", False))
+    other_chronic = getattr(user_profile, "other_chronic_condition", "") or "None"
 
     meal_hint = f"for {meal_type}" if meal_type else "for any meal"
     region_str = ", ".join(p for p in [city, state, country] if p)
@@ -600,16 +607,23 @@ You are a clinical nutritionist AI. Suggest 5 whole-food meal options {meal_hint
 for a person with the following profile:
 - Remaining calories today : {remaining_nutrients.get('calories', 400)} kcal
 - Remaining protein today  : {remaining_nutrients.get('protein_g', 25)}g
+- Primary Goal             : {goal}
 - Diet type                : {diet_type}
 - Region / cuisine pref    : {region_str}
 - Allergies                : {allergies}
 - Diabetic                 : {is_diabetic}
+- Hypertensive (High BP)   : {is_hypertensive}
+- Heart Condition          : {has_heart}
+- Thyroid Disorder         : {has_thyroid}
+- Arthritis                : {has_arthritis}
+- Gastric / IBS            : {has_gastric}
+- Other Medical Conditions : {other_chronic}
 
 Rules:
 1. Suggest region-appropriate foods for {region_str}.
 2. Respect diet type — no Non-Vegetarian items if diet is vegetarian/vegan, and strictly avoid all listed allergens ({allergies}).
 3. Each food's calories MUST be <= {remaining_nutrients.get('calories', 400) * 0.75:.0f} kcal.
-4. If diabetic, keep estimated_gi < 55.
+4. Strictly tailor choices to the Primary Goal ({goal}) and all active conditions (if diabetic/low sugar: estimated_gi < 55 & minimal sugar; if hypertensive/low BP: low sodium; if heart: low saturated fat; if gastric: gentle/non-spicy; also honor '{other_chronic}').
 5. Return ONLY a valid JSON array of exactly 5 objects. No markdown, no preamble.
 
 Each object must use these exact keys:
@@ -1135,7 +1149,9 @@ CLINICAL RULES:
 1. Strict Diet Adherence: If vegetarian/vegan, do NOT suggest meat, poultry, fish, or eggs (if vegan, no dairy/eggs).
 2. Strict Allergy Safety: NEVER include any allergen listed ({allergies}).
 3. Cultural Familiarity: Suggest authentic, widely accessible whole foods commonly eaten in {country} ({state or 'any state'}, {city or 'any city'}).
-4. Condition Protocols:
+4. Condition & Goal Protocols:
+   - Goal `{user_goal}`: strictly calibrate recommendations for this goal (e.g., if Control Blood Sugar / Low Sugar -> low-GI, zero refined sugar; if Control Blood Pressure / Low BP -> DASH low-sodium, potassium/magnesium-rich; if PCOS / Thyroid -> anti-inflammatory, hormone-supporting whole foods).
+   - Custom / Other Chronic Condition (`{other_chronic or 'None'}`): if specified, explicitly account for this condition when selecting foods and explaining overall_advice.
    - If diabetic: Glycemic Index < 55, low glycemic load, high soluble fiber, minimal refined sugars.
    - If hypertensive: Low sodium (< 450mg), potassium/magnesium rich (e.g. leafy greens, seeds, legumes).
    - If heart condition / high LDL: Low saturated fat (< 3g), zero trans fat, high in omega-3 and soluble fiber.

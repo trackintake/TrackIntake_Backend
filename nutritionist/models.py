@@ -144,6 +144,14 @@ class NutritionistProfile(models.Model):
         verbose_name="Custom Commission Cut (%)",
         help_text="Custom commission cut for this specific nutritionist. If null, global category default applies."
     )
+    custom_package_commission_percent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        verbose_name="Custom Package Commission Cut (%)",
+        help_text="Custom commission cut for this nutritionist's care packages. If null, global package default applies."
+    )
 
     created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -204,6 +212,20 @@ class InHousePricingConfig(models.Model):
         verbose_name="Expert Commission Cut (%)",
         help_text="Percentage retained by TrackIntake from expert specialists online consultation fees"
     )
+    package_inhouse_commission_percent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=10.00,
+        verbose_name="In-House Package Commission Cut (%)",
+        help_text="Percentage retained by TrackIntake from In-House care package sales"
+    )
+    package_expert_commission_percent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=10.00,
+        verbose_name="Expert Package Commission Cut (%)",
+        help_text="Percentage retained by TrackIntake from Expert specialist care package sales"
+    )
     expert_fixed_pricing_enabled = models.BooleanField(
         default=False,
         verbose_name="Enforce Fixed Consultation Rates for Expert Fixed Slots",
@@ -232,6 +254,16 @@ class InHousePricingConfig(models.Model):
     def __str__(self):
         return f"{self.title}: Online ₹{self.online_price} | Offline ₹{self.offline_price}"
 
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.auto_apply_to_all:
+            NutritionistProfile.objects.filter(
+                nutritionist_type=NutritionistProfile.NutritionistType.INHOUSE
+            ).update(
+                online_price=self.online_price,
+                offline_price=self.offline_price,
+            )
+
 
 def get_effective_consultation_prices(profile, config=None):
     """
@@ -250,15 +282,135 @@ def get_effective_consultation_prices(profile, config=None):
         return float(config.expert_online_price or 0.0), float(config.expert_offline_price or 0.0)
     return float(profile.online_price or 0.0), float(profile.offline_price or 0.0)
 
-    def save(self, *args, **kwargs):
-        super().save(*args, **kwargs)
-        if self.auto_apply_to_all:
-            # Sync only the consultation fees to all In-House Nutritionists.
-            # Does NOT overwrite their personal clinic payment policy (pay at clinic vs online).
-            NutritionistProfile.objects.filter(
-                nutritionist_type=NutritionistProfile.NutritionistType.INHOUSE
-            ).update(
-                online_price=self.online_price,
-                offline_price=self.offline_price,
-            )
+
+def get_effective_package_commission(profile, config=None):
+    """
+    Returns the platform commission percentage for care package purchases.
+    Precedence: practitioner override -> expert/inhouse global package rate -> 10.0%.
+    """
+    if config is None:
+        config = InHousePricingConfig.objects.first()
+    if profile and getattr(profile, "custom_package_commission_percent", None) is not None:
+        return float(profile.custom_package_commission_percent)
+    nutri_type = (getattr(profile, "nutritionist_type", "") or "").lower()
+    if nutri_type == "expert":
+        val = getattr(config, "package_expert_commission_percent", None) if config else None
+        return float(val) if val is not None else 10.0
+    val = getattr(config, "package_inhouse_commission_percent", None) if config else None
+    return float(val) if val is not None else 10.0
+
+
+class NutritionistPackage(models.Model):
+    """
+    Care package offered by an Expert Nutritionist (nutritionist != None, is_inhouse_static=False)
+    or centrally configured by Admin for all In-House Nutritionists (is_inhouse_static=True, nutritionist=None).
+    """
+    nutritionist = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="care_packages",
+        limit_choices_to={"role": "nutritionist"},
+    )
+    is_inhouse_static = models.BooleanField(
+        default=False,
+        help_text="When True, this is an Admin-managed static package shared across all In-House clinicians."
+    )
+    title = models.CharField(max_length=120)
+    description = models.TextField(blank=True, default="")
+    duration_days = models.PositiveIntegerField(default=30)
+    price = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    features = models.JSONField(default=list, blank=True)
+    included_consultations = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-is_active", "price", "-created_at"]
+
+    def __str__(self):
+        owner = "In-House Static" if self.is_inhouse_static else (getattr(self.nutritionist, "full_name", None) or getattr(self.nutritionist, "email", "Nutritionist"))
+        return f"{self.title} (₹{self.price} / {self.duration_days}d - {owner})"
+
+
+class NutritionistPackagePurchase(models.Model):
+    """
+    Records a patient's purchase of a NutritionistPackage, its assignment transfer,
+    platform commission cut, and practitioner payout settlement status.
+    """
+    class PaymentStatus(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        PAID = "PAID", "Paid"
+        FAILED = "FAILED", "Failed"
+        REFUNDED = "REFUNDED", "Refunded"
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending Payment"
+        ACTIVE = "ACTIVE", "Active"
+        EXPIRED = "EXPIRED", "Expired"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    class PayoutStatus(models.TextChoices):
+        NOT_APPLICABLE = "NOT_APPLICABLE", "Not Applicable"
+        PENDING = "PENDING", "Pending Settlement"
+        PAID = "PAID", "Settled / Paid"
+        HOLD = "HOLD", "On Hold"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    patient = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="purchased_packages",
+    )
+    nutritionist = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="sold_packages",
+    )
+    package = models.ForeignKey(
+        NutritionistPackage,
+        on_delete=models.PROTECT,
+        related_name="purchases",
+    )
+    package_title = models.CharField(max_length=120)
+    package_duration_days = models.PositiveIntegerField(default=30)
+    amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+
+    razorpay_order_id = models.CharField(max_length=100, unique=True)
+    razorpay_payment_id = models.CharField(max_length=100, blank=True, null=True)
+    payment_status = models.CharField(
+        max_length=20,
+        choices=PaymentStatus.choices,
+        default=PaymentStatus.PENDING,
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+
+    commission_rate = models.DecimalField(max_digits=5, decimal_places=2, default=10.00)
+    commission_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    payout_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    payout_status = models.CharField(
+        max_length=20,
+        choices=PayoutStatus.choices,
+        default=PayoutStatus.PENDING,
+    )
+    payout_transaction_ref = models.CharField(max_length=120, blank=True, default="")
+    payout_marked_at = models.DateTimeField(null=True, blank=True)
+    settlement_notes = models.TextField(blank=True, default="")
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"PkgPurchase #{self.id}: {self.package_title} ({self.patient_id} -> {self.nutritionist_id})"
 

@@ -137,7 +137,13 @@ class PatientProfileSerializer1(serializers.ModelSerializer):
             elif 'maintain' in goal_val or 'maintenance' in goal_val or 'keep' in goal_val:
                 mutable_data['goal'] = 'Maintain Weight'
             else:
-                for valid_choice in ['Lose Weight', 'Maintain Weight', 'Gain Weight']:
+                for valid_choice in [
+                    'Maintain Weight', 'Lose Weight', 'Gain Weight',
+                    'Control Blood Sugar', 'Control Blood Pressure',
+                    'Improve Heart Health', 'Thyroid & Hormonal Balance',
+                    'Improve Gut & Digestion', 'PCOS / PCOD Management',
+                    'General Wellness',
+                ]:
                     if goal_val == valid_choice.lower():
                         mutable_data['goal'] = valid_choice
                         break

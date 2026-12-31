@@ -189,12 +189,19 @@ def reconcile_pending_payment(payment):
                     payment.razorpay_payment_id = captured_id
                 payment.save(update_fields=["status", "razorpay_payment_id"])
 
-                # Handle plan activation or consultation fee
+                # Handle plan activation, package purchase, or consultation fee
                 notes = (captured_payment.get("notes") if captured_payment else None) or rzp_order.get("notes") or {}
                 consult_type = notes.get("consult_type")
-                is_consult = (payment.payment_type == "consultation_fee") or (notes.get("type") == "consultation_fee")
+                is_package = (payment.payment_type == "package") or bool(payment.package_purchase_id) or (notes.get("type") == "nutritionist_package")
+                is_consult = (not is_package) and ((payment.payment_type == "consultation_fee") or (notes.get("type") == "consultation_fee"))
 
-                if is_consult and payment.user:
+                if is_package and payment.package_purchase_id:
+                    from nutritionist.models import NutritionistPackagePurchase
+                    from nutritionist.utils import complete_package_purchase
+                    pkg_pur = NutritionistPackagePurchase.objects.filter(id=payment.package_purchase_id).first()
+                    if pkg_pur:
+                        complete_package_purchase(pkg_pur, razorpay_payment_id=captured_id)
+                elif is_consult and payment.user:
                     from subscriptions.models import UserSubscription
                     sub = UserSubscription.objects.filter(user=payment.user, is_active=True).first()
                     if sub:

@@ -44,7 +44,12 @@ def get_gemini_models_to_try() -> list:
 # --- Internal Helper Functions (No changes needed here) ---
 def _serialize_user_profile(profile: UserProfile) -> dict:
     """Serializes the complete UserProfile model into a dictionary."""
-    return {"date_of_birth": profile.date_of_birth.strftime('%Y-%m-%d') if profile.date_of_birth else None,"country": profile.country,"state": getattr(profile, "state", None),"city": profile.city,"gender": profile.gender,"occupation": profile.occupation,"height_cm": profile.height_cm,"weight_kg": profile.weight_kg,"activity_level": profile.activity_level,"goal": profile.goal,"diet_type": profile.diet_type,"allergies": profile.allergies,"is_diabetic": profile.is_diabetic,"is_hypertensive": profile.is_hypertensive,"has_heart_condition": profile.has_heart_condition,"has_thyroid_disorder": profile.has_thyroid_disorder,"has_arthritis": profile.has_arthritis,"has_gastric_issues": profile.has_gastric_issues,"other_chronic_condition": profile.other_chronic_condition,"family_history": profile.family_history,"is_pregnant": profile.is_pregnant,"due_date": profile.due_date.strftime('%Y-%m-%d') if profile.due_date else None,"is_breastfeeding": profile.is_breastfeeding,"current_trimester": profile.current_trimester,}
+    from datetime import date as _date
+    age = None
+    if profile.date_of_birth:
+        today = _date.today()
+        age = today.year - profile.date_of_birth.year - ((today.month, today.day) < (profile.date_of_birth.month, profile.date_of_birth.day))
+    return {"age": age, "bmi": getattr(profile, "bmi", None), "date_of_birth": profile.date_of_birth.strftime('%Y-%m-%d') if profile.date_of_birth else None,"country": profile.country,"state": getattr(profile, "state", None),"city": profile.city,"gender": profile.gender,"occupation": profile.occupation,"height_cm": profile.height_cm,"weight_kg": profile.weight_kg,"activity_level": profile.activity_level,"goal": profile.goal,"diet_type": profile.diet_type,"allergies": profile.allergies,"is_diabetic": profile.is_diabetic,"is_hypertensive": profile.is_hypertensive,"has_heart_condition": profile.has_heart_condition,"has_thyroid_disorder": profile.has_thyroid_disorder,"has_arthritis": profile.has_arthritis,"has_gastric_issues": profile.has_gastric_issues,"other_chronic_condition": profile.other_chronic_condition,"family_history": profile.family_history,"is_pregnant": profile.is_pregnant,"due_date": profile.due_date.strftime('%Y-%m-%d') if profile.due_date else None,"is_breastfeeding": profile.is_breastfeeding,"current_trimester": profile.current_trimester,}
 def _serialize_lab_report(report: LabReport | None) -> dict:
     """Serializes the complete LabReport model into a dictionary."""
     if not report: return {}
@@ -127,10 +132,12 @@ def generate_ai_plan_for_patient(profile_dict, report_dict, targets_dict):
 
         rec_cals = round(float(targets_dict.get("recommended_calories") or 2000))
         macros = targets_dict.get("macronutrients", {})
-        protein_g = round(float(targets_dict.get("protein_g") or macros.get("protein_g") or 75))
-        carbs_g = round(float(targets_dict.get("carbs_g") or macros.get("carbs_g") or 250))
-        fats_g = round(float(targets_dict.get("fats_g") or macros.get("fats_g") or 55))
-        fiber_g = round(float(targets_dict.get("fiber_g") or macros.get("fiber_g") or 30))
+        protein_g = round(float(targets_dict.get("protein_g") or macros.get("protein_g") or 60))
+        carbs_g = round(float(targets_dict.get("carbs_g") or macros.get("carbs_g") or 220))
+        fats_g = round(float(targets_dict.get("fats_g") or macros.get("fats_g") or 50))
+        sugar_g = round(float(targets_dict.get("sugar_g") or macros.get("sugar_g") or 25))
+        fiber_g = round(float(targets_dict.get("fiber_g") or macros.get("fiber_g") or 28))
+        sodium_mg = round(float(targets_dict.get("sodium_mg") or macros.get("sodium_mg") or 2300))
 
         # Caloric budget breakdown for meals
         early_cals = round(rec_cals * 0.05)
@@ -147,6 +154,9 @@ You are an expert clinical dietitian generating a complete, culturally accurate 
 User Health Profile:
 {json.dumps(profile_dict)}
 
+Primary Goal: {profile_dict.get("goal") or "Maintain Weight"}
+Custom / Other Medical Conditions Typed by Patient: {profile_dict.get("other_chronic_condition") or "None"}
+
 Lab Report Biomarkers (if available):
 {json.dumps(report_dict)}
 
@@ -155,7 +165,9 @@ MANDATORY DAILY TARGETS:
 - Target Daily Protein: {protein_g}g
 - Target Daily Carbs: {carbs_g}g
 - Target Daily Fats: {fats_g}g
+- Target Daily Sugar (MAX): {sugar_g}g
 - Target Daily Fiber: {fiber_g}g
+- Target Daily Sodium (MAX): {sodium_mg}mg
 
 SUGGESTED DAILY CALORIC BUDGET DISTRIBUTION:
 - Early-Morning: ~{early_cals} kcal (warm herbal tea, soaked nuts/seeds, water)
@@ -170,7 +182,9 @@ SUGGESTED DAILY CALORIC BUDGET DISTRIBUTION:
 1. STRICT CALORIE ALIGNMENT (CRITICAL): The sum of Calories for all 7 meals in each day (Day 1, Day 2, Day 3) MUST add up to the daily target of {rec_cals} kcal (±3%). Adjust dish portion sizes (grams, bowls, spoons) so that total calories and macronutrients strictly adhere to this target.
 2. Food Culture & Regional Habits (CRITICAL): Strictly align dishes with Country: {profile_dict.get("country") or "Not specified"}, State: {profile_dict.get("state") or "Not specified"}, and City: {profile_dict.get("city") or "Not specified"}. Use staple local grains, dals, oils, vegetables, spices, and traditional meal patterns common in that specific state and city.
 3. Strict Diet Type & Allergy Safety (CRITICAL): Strictly follow `diet_type` ({profile_dict.get("diet_type") or "Not specified"}) — never include meat/poultry/fish/eggs for Vegetarian/Vegan, or dairy/eggs for Vegan. NEVER include any ingredient or derivative matching `allergies` ({profile_dict.get("allergies") or "None"}).
-4. Medical Conditions & Lab Biomarker Protocols (CRITICAL): Tailor every meal and clinical suggestion to all active profile conditions (diabetes, hypertension, heart condition, thyroid, arthritis/uric acid, gastric/IBS, other_chronic_condition, pregnancy/trimester, breastfeeding) AND all available Lab Report biomarkers (fasting/postprandial sugar, HbA1c, lipid profile, BP, TSH, Vitamin D3/B12, uric acid, creatinine/urea, ALT/AST, CRP/ESR).
+4. Medical Conditions, Clinical Goals & Lab Biomarker Protocols (CRITICAL): Tailor every meal and clinical suggestion to:
+   - The patient's Primary Goal (`{profile_dict.get("goal") or "Maintain Weight"}`): e.g. for Control Blood Sugar / Low Sugar -> low-GI foods, high soluble fiber, zero refined sugar; for Control Blood Pressure / Low BP -> DASH-style low-sodium, potassium/magnesium-rich whole foods; for Improve Heart Health -> low saturated fat, high omega-3 & soluble fiber; for Thyroid/PCOS/Gut -> hormone-supporting or gentle low-FODMAP whole foods.
+   - All active profile condition flags (diabetes, hypertension, heart condition, thyroid, arthritis/uric acid, gastric/IBS, pregnancy/trimester, breastfeeding), the patient's typed custom condition (`{profile_dict.get("other_chronic_condition") or "None"}`), AND all available Lab Report biomarkers (fasting/postprandial sugar, HbA1c, lipid profile, BP, TSH, Vitamin D3/B12, uric acid, creatinine/urea, ALT/AST, CRP/ESR).
 5. Realistic Household Portions & Grams (CRITICAL): Every meal item MUST specify intuitive household serving measures (e.g., small/medium bowl / katori, cup, tbsp/tsp, glass, number of rotis/eggs) combined with exact gram/ml equivalents in parentheses.
    - Required format examples:
      * "1 Small Bowl Dal Tadka (200g) with 1 Bowl Jeera Rice (200g) and 2 tbsp Mixed Veg Sabzi (150g)"

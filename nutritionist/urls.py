@@ -31,6 +31,13 @@ from .views import (
     AdminNutritionistPricingApproveView,
     AdminNutritionistVerifyView,
 )
+from .package_views import (
+    NutritionistPackageListCreateView,
+    NutritionistPackageDetailView,
+    NutritionistPackageBuyersView,
+    PublicNutritionistPackagesView,
+    CreatePackageOrderView,
+)
 
 urlpatterns = [
     # ===================================================================
@@ -86,4 +93,13 @@ urlpatterns = [
     # Patient APIs
     # ===================================================================
     path('patient/my-nutritionist/', MyAssignedNutritionistView.as_view(), name='my-assigned-nutritionist'),
+
+    # ===================================================================
+    # Nutritionist Care Packages & Patient Package Checkout
+    # ===================================================================
+    path('nutritionist/packages/', NutritionistPackageListCreateView.as_view(), name='nutritionist-packages'),
+    path('nutritionist/packages/<int:pk>/', NutritionistPackageDetailView.as_view(), name='nutritionist-package-detail'),
+    path('nutritionist/package-buyers/', NutritionistPackageBuyersView.as_view(), name='nutritionist-package-buyers'),
+    path('nutritionist/public-packages/', PublicNutritionistPackagesView.as_view(), name='public-nutritionist-packages'),
+    path('nutritionist/packages/<int:package_id>/create-order/', CreatePackageOrderView.as_view(), name='create-package-order'),
 ]
